@@ -1,0 +1,17 @@
+{
+  "name": "sid-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Classic C64 tunes laid out like a music tracker, played on an emulated 6502 and SID chip in the browser",
+  "license": "MIT",
+  "repository": "github:angelday/sid-explorer",
+  "homepage": "https://jozsefschaffer.com/sid-explorer/",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "python3 build.py",
+    "test": "node --test tests/*.js"
+  }
+}

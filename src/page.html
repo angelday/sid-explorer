@@ -1,0 +1,1392 @@
+<title>Plastik media SID explorer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday: a demoscene hobby tool
+   IDEA a C64 tracker screen for any SID: three voice columns scrolling under one fixed playhead row, read from the player's own data
+        where a reader knows it and rebuilt from the chip writes where not; a second mode is the tracker's instrument test bench
+   PICTURE song: the live pattern grid; instruments: the output scope and a frame-by-frame trace of waveform, envelope and gate, over a playable keyboard
+   COLOUR black ground in a few steps of grey, white type, orange for the playhead and what is sounding; no hairlines,
+          surfaces are told apart by their fill
+   TYPE Inter for titles and the introduction's button, IBM Plex Mono for everything else (the introduction's text is in the system font)
+   LAYOUT transport, mode switch and part timeline across the top, the mode's picture fills the rest; phone stacks */
+:root{color-scheme:dark;--bg:#0a0a0a;--panel:#161616;--lane:#1f1f1f;--edge:#2c2c2c;--ink:#ececec;--soft:#a3a3a3;--dim:#5c5c5c;--note:#ffffff;--ins:#ff9a4a;--fx:#ffd2a6;--off:#ff6a2a;--hold:#b5b5b5;--play:#ff7a1a;--playink:#0a0a0a;--key:#f2f2f2;--keyink:#8a8a8a;--wtri:#ffffff;--wsaw:#ff7a1a;--wpul:#ffc490;--wnoi:#8c8c8c;--rowh:20px}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "IBM Plex Mono",ui-monospace,Menlo,monospace;overflow-x:clip;display:flex;flex-direction:column}
+.wrap{padding-left:max(3vw,16px,env(safe-area-inset-left,0px));padding-right:max(3vw,16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:10px}
+.name{display:flex;flex-direction:column;gap:2px;flex:1 1 260px}
+h1{margin:0;font:700 clamp(26px,4vw,36px)/1.1 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;letter-spacing:-.02em;color:#fff}
+.modes{display:flex;background:var(--panel);border-radius:6px;padding:3px;gap:2px;flex:none}
+.tunesel{position:relative;flex:0 1 340px;display:flex}
+.tunesel select{appearance:none;-webkit-appearance:none;background:var(--panel);color:#fff;border:0;border-radius:6px;font:600 13px "IBM Plex Mono",monospace;padding:0 36px 0 12px;min-height:44px;width:100%;cursor:pointer;text-overflow:ellipsis}
+.tunesel select:hover{background:var(--edge)}
+.tunesel select:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.tunesel::after{content:"";position:absolute;right:14px;top:50%;width:7px;height:7px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.tunesel option{background:var(--panel);color:var(--ink)}
+.open{position:relative;display:inline-flex;align-items:center;border:0;background:var(--panel);border-radius:6px;padding:0 12px;min-height:44px;color:var(--soft);font:600 13px "IBM Plex Mono",monospace;cursor:pointer;flex:none}
+.open:hover,.open:focus-within{color:#fff;background:var(--edge)}
+.open input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+/* the introduction: shown as the page opens until its box is unticked; ? in the header brings it back */
+.about{width:44px;justify-content:center;padding:0;font-size:16px}
+dialog.intro{border:0;padding:0;border-radius:12px;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+dialog.intro::backdrop{background:rgba(0,0,0,.82)}
+.introbody{padding:28px 28px 20px}
+@media(max-width:560px){.introbody{padding:20px 18px 14px}.intro p{font-size:14px}.introfoot{margin-top:14px}#introGo{flex:1 1 100%}}
+.intro h2{margin:0 0 14px;font:700 clamp(22px,5.5vw,28px)/1.15 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;letter-spacing:-.02em;color:#fff}
+.intro p{margin:0;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--soft)}
+.intro p+p{margin-top:12px}
+.intro .credit{margin-top:14px}
+.credit a{color:inherit;text-underline-offset:3px}
+.credit a:hover{color:#fff}
+.introfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-top:22px}
+.chk{display:inline-flex;align-items:center;gap:10px;min-height:44px;color:var(--soft);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;cursor:pointer}
+.chk input{width:18px;height:18px;margin:0;accent-color:var(--play);cursor:pointer}
+#introGo{border:0;border-radius:6px;background:var(--play);color:var(--playink);font:600 15px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:0 20px;min-height:44px;cursor:pointer}
+#introGo:hover{filter:brightness(1.1)}
+#drop{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:rgba(0,0,0,.86);pointer-events:none}
+#drop div{border:2px dashed var(--play);border-radius:12px;padding:28px 36px;color:#fff;font:600 18px "IBM Plex Mono",monospace;text-align:center;line-height:1.5}
+#drop small{display:block;color:var(--soft);font-size:13px;font-weight:400}
+.modes button{border:0;background:none;color:var(--soft);font:600 13px "IBM Plex Mono",monospace;padding:0 12px;min-height:38px;border-radius:4px;cursor:pointer}
+.modes button:hover{color:#fff}
+.modes button.on{background:var(--edge);color:#fff}
+.transport{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.peektog{display:inline-flex;align-items:center;gap:8px;margin-left:6px;border:0;background:var(--panel);color:var(--soft);font:600 13px "IBM Plex Mono",monospace;border-radius:999px;padding:0 12px 0 8px;min-height:32px;cursor:pointer;white-space:nowrap;flex:none}
+.peektog:hover{color:#fff;background:var(--edge)}
+.peektog b{color:var(--dim);font-weight:600;min-width:3ch;text-align:left}
+.peektog[aria-pressed="true"] b{color:var(--play)}
+.peektog .sw{width:26px;height:16px;border-radius:8px;background:var(--edge);position:relative;transition:background .15s}
+.peektog .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--soft);transition:transform .15s}
+.peektog[aria-pressed="true"] .sw{background:var(--play)}
+.peektog[aria-pressed="true"] .sw::after{transform:translateX(10px);background:var(--playink)}
+@media(hover:none),(pointer:coarse){.peektog{display:none}}
+#play{width:48px;height:48px;border-radius:50%;border:0;background:var(--play);color:var(--playink);display:grid;place-items:center;cursor:pointer;flex:none}
+#play:hover{filter:brightness(1.1)}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#play svg{width:20px;height:20px}
+.clock{display:flex;flex-direction:column;line-height:1.2}
+#time{font:600 22px/1.1 "IBM Plex Mono",monospace;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+#partinfo{font-size:13px;color:var(--soft);white-space:nowrap}
+.timeline{display:flex;gap:3px;padding-bottom:12px}
+.sechead{margin:0;padding-top:4px;padding-bottom:8px;display:flex;align-items:baseline;gap:12px;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+#trackName{text-transform:none;letter-spacing:0;color:#fff;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* tunes: all the same grey; the one playing turns dark and fills with orange, top to bottom, as it plays.
+   Its number is drawn twice over, dark on the orange and white on the rest */
+.seg{position:relative;height:30px;border:0;padding:0;background:var(--edge);border-radius:3px;overflow:hidden;cursor:pointer;color:var(--ink);font:600 13px "IBM Plex Mono",monospace;min-width:5px;--p:0%}
+.seg span{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.seg:hover{background:#383838}
+.seg.cur{background:linear-gradient(90deg,var(--play) var(--p),var(--panel) var(--p))}
+.seg.cur span{color:transparent;background:linear-gradient(90deg,var(--playink) var(--p),#fff var(--p));-webkit-background-clip:text;background-clip:text}
+.grid-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-bottom:10px}
+.grid-tools button{min-height:32px}
+#feilTiming{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
+main{flex:1 1 auto;display:flex;min-height:0}
+main.jm{flex:1 0 auto}
+.tracker{flex:1 1 auto;min-height:380px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative}
+.voice{display:flex;flex-direction:column;background:var(--panel);border-radius:4px;min-height:0;overflow:hidden}
+.vh{padding:8px 10px 6px;background:var(--lane);height:64px;display:flex;flex-direction:column;justify-content:space-between}
+.vt{display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
+.vt b{color:#fff;font-weight:600}
+.vn{display:inline-flex;align-items:center;gap:2px}
+.solo{border:0;background:none;color:var(--dim);padding:5px;margin:-6px 0 -6px 0;border-radius:5px;cursor:pointer;display:inline-grid;place-items:center;font:inherit}
+.solo svg{width:15px;height:15px}
+.solo:hover,.solo:focus-visible{color:var(--soft)}
+.solo:focus-visible{outline:2px solid var(--soft);outline-offset:1px}
+.solo.on{color:var(--playink);background:var(--play)}
+.solobar{position:fixed;left:0;right:0;bottom:0;z-index:9;background:var(--panel);box-shadow:0 -8px 24px rgba(0,0,0,.6);padding:6px 16px calc(10px + env(safe-area-inset-bottom,0px))}
+.solobar .in{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:6px}
+.sbh{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--soft);min-height:28px}
+.sbh b{color:#fff;font-weight:600}
+.sbh .nn{color:#fff;font-weight:600;min-width:3.5ch;display:inline-block}
+.sbh button{margin-left:auto;border:0;background:var(--edge);color:var(--ink);font:600 13px "IBM Plex Mono",monospace;border-radius:4px;padding:4px 10px;min-height:32px;cursor:pointer}
+.sbh button:hover{background:var(--play);color:var(--playink)}
+.solobar canvas{display:block;width:100%;height:84px}
+.busy{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.86);opacity:0;transition:opacity .18s ease-out}
+.busy.on{opacity:1}
+.busy.first{background:var(--bg);transition:none}
+.busy .box{display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center;padding:0 16px}
+.busy b{color:#fff;font:600 16px "IBM Plex Mono",monospace}
+.busy small{display:block;margin-top:6px;color:var(--soft);font-size:13px;min-height:1.4em}
+.disc{width:112px;height:112px;border-radius:50%;position:relative;animation:spin 1.8s linear infinite;
+  background:repeating-radial-gradient(circle,#050505 0 2px,#1c1c1c 2px 3.5px);box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.disc::before{content:"";position:absolute;inset:37px;border-radius:50%;background:radial-gradient(circle,var(--bg) 0 3.5px,transparent 4.5px),conic-gradient(var(--play) 0 25%,#ffffff 0 50%,var(--play) 0 75%,#ffffff 0)}
+.disc::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 300deg,transparent 0 8%,rgba(255,255,255,.16) 12%,transparent 18% 58%,rgba(255,255,255,.1) 62%,transparent 68%)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.disc{animation-duration:6s}}
+.voice.peek{outline:2px solid #fff;outline-offset:2px}
+.voice.muted .grid,.voice.muted .meter,.voice.muted .order{opacity:.35}
+.voice.muted .vt b{color:var(--dim)}
+.vt .pat{color:var(--soft)}
+.meter{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.gate{width:8px;height:8px;border-radius:50%;background:var(--edge);flex:none}
+.gate.on{background:var(--play)}
+.wave{color:var(--ins);width:3.2em;flex:none}
+.env{flex:1;height:6px;background:var(--bg);border-radius:3px;overflow:hidden}
+.env i{display:block;height:100%;width:0;background:#fff}
+.pitch{color:#fff;width:2.6em;text-align:right;flex:none}
+.grid{flex:1;min-height:0;overflow:hidden;position:relative}
+.r{display:grid;grid-template-columns:2ch 3ch 1ch 2ch 2ch;column-gap:.6ch;padding:0 10px;justify-content:center;height:var(--rowh);line-height:var(--rowh);font-size:13px}
+.r i,.r b{font-style:normal;font-weight:400}
+.rn{color:var(--dim)}.rn.beat{color:var(--soft)}
+.nt{color:var(--note)}.nt.off{color:var(--off)}.nt.hold{color:var(--hold)}
+.lg{color:var(--ins)}.in{color:var(--ins)}.fx{color:var(--fx)}.dot{color:#363636}
+.r.ghost{opacity:.42}
+.r.top .rn{color:var(--play)}
+.r.now{background:var(--play)}
+.r.now i,.r.now b,.r.now .dot{color:var(--playink)}
+.r.now .nt{font-weight:600}
+.order{position:relative;height:32px;background:var(--lane);display:flex;gap:4px;align-items:center;overflow-x:auto;scrollbar-width:none;padding:0 8px;font-size:13px;white-space:nowrap}
+.order::-webkit-scrollbar{display:none}
+.order i{flex:none;font-style:normal;color:var(--soft);padding:1px 4px;border-radius:2px}
+.order i.t{color:var(--dim)}
+.order i.cur{background:#fff;color:var(--bg);font-weight:600}
+.shared-time .order{display:none}
+.shared-time .grid{display:flex;flex-direction:column;justify-content:center}
+.shared-time .r{flex:none;grid-template-columns:4ch 3ch 1ch 2ch 2ch}
+.fxnote{position:absolute;inset:72px 0 auto;margin:auto;max-width:34em;padding:16px 18px;background:var(--lane);border:0;border-radius:4px;color:var(--ink);font-size:14px;line-height:1.5;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.fxnote b{color:#fff}
+.jam{flex:1 1 auto;display:flex;flex-direction:column;gap:10px;min-height:0}
+.jctl{display:flex;flex-direction:column;gap:8px}
+.jrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lab{color:var(--soft);font-size:13px;width:7.5em;flex:none}
+.chip{border:0;background:var(--lane);color:var(--ink);font:600 13px "IBM Plex Mono",monospace;border-radius:4px;padding:4px 8px;cursor:pointer;min-height:36px;min-width:36px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:none}
+.chip:hover{background:var(--edge)}
+.chip.on{background:var(--play);color:var(--playink)}
+.chip:disabled{opacity:.3;cursor:default}
+.chip small{font-size:13px;font-weight:400;opacity:.8}
+.dots{display:flex;gap:2px}.dots i{width:6px;height:3px;background:#3a3a3a}.dots i.u{background:var(--play)}
+.chip.on .dots i{background:rgba(0,0,0,.25)}.chip.on .dots i.u{background:var(--playink)}
+.sep{width:12px}
+.oct{display:inline-flex;align-items:center;gap:6px}
+.oct b{color:#fff;width:1.2em;text-align:center}
+.tog{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;min-height:36px;padding:0 6px}
+.tog input{width:16px;height:16px;accent-color:var(--play)}
+.jview{flex:1 1 auto;min-height:200px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px}
+.pane{background:var(--panel);border-radius:4px;display:flex;flex-direction:column;min-height:170px;overflow:hidden}
+.pane .cv{flex:1;position:relative;min-height:0}
+.pane canvas{position:absolute;inset:0;width:100%;height:100%}
+.cap{font-size:13px;color:var(--soft);padding:6px 10px;display:flex;flex-wrap:wrap;gap:2px 14px;background:var(--lane)}
+.cap b{color:#fff;font-weight:600}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+#jTabs{margin-left:auto}
+.setup{flex:1 1 auto;min-height:200px;overflow:auto;background:var(--panel);border-radius:4px;padding:10px 12px 12px;display:flex;flex-direction:column;gap:12px;font-size:13px;color:var(--soft)}
+.setup h3{margin:0;font:600 13px "IBM Plex Mono",monospace;color:#fff}
+.setup .what{line-height:1.5}
+.setup .what b{color:#fff;font-weight:600}
+.tl{position:relative;height:var(--tlh,220px);flex:none}
+.tl canvas{position:absolute;inset:0;width:100%;height:100%}
+.chains{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px 10px;align-items:start}
+.chains>.cl{color:var(--soft);padding-top:8px}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px 4px}
+.st{background:var(--lane);border-radius:4px;padding:5px 8px;display:flex;flex-direction:column;gap:1px;min-width:4.5em;line-height:1.35}
+.st b{color:#fff;font-weight:600}
+.st .n{color:var(--dim);font-size:11px}
+.st small{font-size:12px;color:var(--soft)}
+.st.hr{background:none;outline:2px dashed var(--edge);outline-offset:-2px}
+.st.now{background:var(--play);outline:0}.st.now b,.st.now small,.st.now .n{color:var(--playink)}
+.ar{align-self:center;color:var(--dim);font-style:normal}
+.lp{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px 4px;outline:2px dashed var(--play);outline-offset:-2px;border-radius:6px;padding:16px 6px 6px;position:relative}
+.lp>.lt{position:absolute;top:1px;left:8px;font-size:11px;color:var(--play)}
+.back{align-self:center;color:var(--play)}
+.none{color:var(--dim);padding-top:8px}
+.fnote{grid-column:2;padding-top:0}
+.sdata{border-collapse:collapse;width:100%;font-size:13px}
+.sdata td{padding:5px 10px 5px 0;vertical-align:top}
+.sdata tr:nth-child(odd){background:var(--lane)}.sdata td:first-child{padding-left:6px}
+.sdata td:first-child{color:var(--soft);white-space:nowrap}
+.sdata td:nth-child(2){color:#fff;font-weight:600;white-space:nowrap}
+.readout{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--soft)}
+.readout b{color:#fff;font-weight:600}
+.readout span{white-space:pre}
+.note{font-size:13px;color:var(--soft)}
+.piano{position:relative;height:150px;display:flex;touch-action:none;user-select:none;-webkit-user-select:none;flex:none;margin-bottom:4px}
+.wk{flex:1;background:var(--key);border:0;box-shadow:inset -2px 0 0 var(--bg);border-radius:0 0 5px 5px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;padding-bottom:6px;color:var(--keyink);font-size:13px;cursor:pointer}
+.wk .nn{color:var(--bg);font-weight:600}
+.bk{position:absolute;top:0;height:58%;background:#000;border:0;border-radius:0 0 4px 4px;z-index:1;display:flex;align-items:flex-end;justify-content:center;padding-bottom:5px;color:var(--soft);font-size:13px;cursor:pointer}
+.wk.down,.bk.down{background:var(--play);color:var(--playink)}
+footer{display:flex;flex-wrap:wrap;gap:6px 22px;padding-top:10px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));font-size:13px;color:var(--soft)}
+footer b{color:#fff;font-weight:600}
+footer span{white-space:nowrap}
+.cut{display:inline-block;width:80px;height:6px;background:var(--panel);border-radius:3px;vertical-align:middle;overflow:hidden;margin:0 6px}
+.cut i{display:block;height:100%;background:var(--fx);width:0}
+.on1{color:#fff}.offr{color:var(--dim)}
+#err{color:var(--off)}
+@media(max-width:600px){.vh{padding:6px 6px 4px}.r{padding:0 4px;column-gap:.4ch}.vt .pat{display:none}.wave{width:2.4em}.pitch{display:none}.tracker{gap:4px}
+  .shared-time .r{grid-template-columns:4ch 3ch 2ch 2ch;font-size:11px}.shared-time .r>:nth-child(3){display:none}
+  .jview{grid-template-columns:minmax(0,1fr);order:2;min-height:0}.pane{min-height:112px}.cap .long{display:none}.lab{width:auto;margin-right:4px}.sep{display:none}
+  .chains{grid-template-columns:minmax(0,1fr);gap:4px}.fnote{grid-column:auto}.chains>.cl:not(:first-child){margin-top:8px}
+  .sdata tr{display:grid;grid-template-columns:auto minmax(0,1fr)}.sdata td{border-top:0}.sdata td:nth-child(3){grid-column:1/-1;padding-top:0}.sdata td:nth-child(3):empty{display:none}.chains>.cl{padding-top:6px}.setup{order:2}#jTabs{margin-left:0}
+  #jParts,#jIns{flex:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.tunesel{flex:1 1 100%}.tunesel select{font-size:16px}.jctl{order:1}.piano{order:3;height:120px}.readout{order:4}.note{order:5}}
+</style>
+
+<header class="wrap">
+  <div class="name">
+    <h1 id="title"></h1>
+  </div>
+  <label class="tunesel" title="Choose a tune"><select id="tunes" aria-label="Tune"></select></label>
+  <label class="open" title="Open .sid files from your computer, or drop them anywhere on the page">Open .sid<input type="file" id="openFile" multiple></label>
+  <button class="open about" id="aboutBtn" title="About this player" aria-label="About this player">?</button>
+  <div class="modes" aria-label="Mode"><button id="mSong" class="on" aria-pressed="true">Song</button><button id="mJam" aria-pressed="false">Instruments</button></div>
+  <div class="transport">
+    <button id="play" aria-label="Play" title="Play or pause (Space). While paused, ↑ and ↓ step a row."><svg viewBox="0 0 20 20" id="icon"><path d="M5 3l12 7-12 7z" fill="currentColor"/></svg></button>
+    <div class="clock"><span id="time">0:00 / 0:00</span><span id="partinfo">Part 1</span></div>
+    <button class="peektog" id="peekTog" aria-pressed="true" title="Hovering a voice shows its notes on a keyboard. Click any voice, or here, to turn it off or on"><span class="sw" aria-hidden="true"></span>Hover piano <b id="peekState">On</b></button>
+  </div>
+</header>
+<h2 class="sechead wrap" id="tunesHead">Tunes<span id="trackName"></span></h2>
+<nav class="timeline wrap" id="timeline" aria-labelledby="tunesHead"></nav>
+<div class="grid-tools wrap" id="feilView" hidden>
+  <div class="modes" role="group" aria-label="Synth Sample grid">
+    <button data-view="exact" class="on" aria-pressed="true" title="Place all three voices at their original ticks">Exact</button>
+    <button data-view="snapped" aria-pressed="false" title="Round note positions on screen to the nearest grid line">Snapped</button>
+    <button data-view="events" aria-pressed="false" title="Inspect each voice's notes and 6502 player commands">Events</button>
+  </div>
+  <span id="feilTiming"></span>
+</div>
+<main class="wrap">
+  <div class="tracker" id="tracker"></div>
+  <div class="jam" id="jam" hidden>
+    <div class="jctl">
+      <div class="jrow"><span class="lab" id="jPartLab">Part</span><span class="jrow" id="jParts"></span>
+        <span class="jrow" id="jTabs" aria-label="Instrument view"><button class="chip on" data-v="live" aria-pressed="true">Live</button><button class="chip" data-v="setup" aria-pressed="false" title="How the instrument is set up: its steps measured call by call, and the player's own data where it is known">Setup</button></span></div>
+      <div class="jrow"><span class="lab">Instrument</span><span class="jrow" id="jIns"></span></div>
+      <div class="jrow"><span class="lab">Voice</span><span class="jrow" id="jVoice"></span><span class="sep"></span>
+        <span class="oct"><span class="lab" style="width:auto">Octave</span><button class="chip" id="octDn" aria-label="Octave down">−</button><b id="oct">3</b><button class="chip" id="octUp" aria-label="Octave up">+</button></span>
+        <label class="tog"><input type="checkbox" id="jLeg">Legato</label>
+        <label class="tog" id="jBypTog"><input type="checkbox" id="jByp">Bypass filter</label>
+      </div>
+    </div>
+    <div class="jview">
+      <div class="pane"><div class="cv"><canvas id="scope"></canvas></div><div class="cap"><span>Output, what you hear</span></div></div>
+      <div class="pane"><div class="cv"><canvas id="trace"></canvas></div>
+        <div class="cap"><span class="long">Last 3 s, one column per frame:</span><span><i class="sw" style="background:var(--wtri)"></i>Triangle</span><span><i class="sw" style="background:var(--wsaw)"></i>Saw</span><span><i class="sw" style="background:var(--wpul)"></i>Pulse</span><span><i class="sw" style="background:var(--wnoi)"></i>Noise</span><span><i class="sw" style="background:#fff"></i>Mixed</span><span><i class="sw" style="background:#a39bec;opacity:.6"></i>Envelope</span><span><i class="sw" style="background:#9ad284"></i>Gate</span></div></div>
+    </div>
+    <div class="setup" id="setup" hidden>
+      <div class="what" id="sWhat"></div>
+      <div class="tl" id="sTl"><canvas id="sCv"></canvas></div>
+      <div class="chains" id="sChains"></div>
+      <div id="sData"></div>
+    </div>
+    <div class="readout" id="jread"></div>
+    <div class="note" id="jnote"></div>
+    <div class="piano" id="piano"></div>
+  </div>
+</main>
+<div class="solobar" id="soloBar" hidden><div class="in">
+  <div class="sbh"><span><b id="soloV">Voice 1</b><span id="soloTag"> solo</span></span><span><span class="nn" id="soloN">–</span> <span id="soloW"></span></span><button id="soloOff" hidden title="Hear all three voices again">Unsolo</button></div>
+  <canvas id="soloCv" aria-label="The voice's notes on a keyboard"></canvas>
+</div></div>
+<div class="busy on first" id="busy" role="status" aria-live="polite"><div class="box"><div class="disc" aria-hidden="true"></div><div><b>Processing song</b><small id="busyWhat"></small></div></div></div>
+<dialog class="intro" id="intro" aria-labelledby="introTitle"><div class="introbody">
+  <h2 id="introTitle">Plastik media SID explorer</h2>
+  <p>Enjoy classic C64 tunes laid out like a music tracker. Hover a voice to see its notes on a piano, explore the instruments a tune uses and play them yourself, or open an instrument's setup to see how its sound was built.</p>
+  <p>The page runs each tune's original music code on an emulated C64 and SID chip, so you hear the real thing. Rows and instruments are read from the player's data where its format is known, and rebuilt from what it writes to the chip everywhere else.</p>
+  <p class="credit">Hack project by <a href="https://jozsefschaffer.com" target="_blank" rel="noopener">József Schaffer</a> · <a href="https://github.com/angelday/sid-explorer/releases/tag/v__VERSION__" target="_blank" rel="noopener">v__VERSION__</a></p>
+  <div class="introfoot">
+    <label class="chk"><input type="checkbox" id="introShow" checked>Show on page load</label>
+    <button id="introGo" type="button">Start exploring</button>
+  </div>
+</div></dialog>
+<footer class="wrap"><div id="foot" style="display:contents"></div><span id="err" role="status"></span></footer>
+<div id="drop" hidden><div>Drop a .sid file to open it<small>It gets the tune's own patterns when a reader knows its player, rows rebuilt from the chip when not</small></div></div>
+
+<!--COMPILED-->
+<script>
+/*ENGINE*/
+</script>
+<script>
+/*REBUILD*/
+</script>
+<script>
+{
+const TUNES = [
+  { b64: "__SID_TDF__", title: "Tour De Force", who: "Dane", by: "Music by Dane (Booze Design), 2025" },
+  { b64: "__SID_COMMANDO__", title: "Commando", who: "Rob Hubbard", by: "Music by Rob Hubbard, Elite 1985" },
+  { b64: "__SID_SYNTH_SAMPLE__", title: "Synth Sample", who: "Georg Feil", by: "Arranged by Georg Feil in Synth, 1984",
+    tracks: ["Stationary Ark", "Saturdays in Silesia", "Spiral", "Tubular Bells, Part 1", "Magic Shadows closing theme",
+      "Funeral Music for Queen Mary", "Oxygène 2", "Canon in D major", "Enola Gay"] },
+  { b64: "__SID_SUMMER_GAMES__", title: "Summer Games", who: "Epyx", by: "Epyx, 1984 · arranger unknown",
+    tracks: ["Bugler's Dream (opening fanfare)", "The Star-Spangled Banner (USA)", "La Marseillaise (France)", "God Save the Queen (UK)",
+      "Deutschlandlied (West Germany)", "Land der Berge, Land am Strome (Austria)", "Il Canto degli Italiani (Italy)", "Untitled (Epyx's theme?)",
+      "Rondeau (Mouret)", "The Internationale", "O Canada (Canada)", "Himno Nacional Mexicano (Mexico)", "La Marcha Real (Spain)",
+      "Kong Christian (Denmark)", "Waltzing Matilda (Australia)", "Amhrán na bhFiann (Ireland)", "Hino Nacional (Brazil)",
+      "Kimigayo (Japan)", "Wilhelmus (Netherlands)", "Jumpman Junior theme", "Ja, vi elsker (Norway)"] },
+/*MORE*/
+];
+const NOTE = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
+const hex = (n, w = 2) => n.toString(16).toUpperCase().padStart(w, "0");
+const noteName = n => NOTE[n % 12] + Math.floor(n / 12);
+const mmss = f => { const s = Math.floor(f * player.frameCycles / player.chip.clock); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const $ = id => document.getElementById(id);
+const WAVES = { 1: "TRI", 2: "SAW", 4: "PUL", 8: "NOI", 3: "T+S", 5: "T+P", 6: "S+P", 7: "TSP" };
+// the canvases' colours: the page's tokens, so one palette paints both
+const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { panel: tok("--panel"), lane: tok("--lane"), edge: tok("--edge"), soft: tok("--soft"), dim: tok("--dim"), play: tok("--play"), fx: tok("--fx"), key: tok("--key"), keyink: tok("--keyink") };
+const alpha = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+const WCOL = { 1: tok("--wtri"), 2: tok("--wsaw"), 4: tok("--wpul"), 8: tok("--wnoi") };
+const pitchOf = v => v.freq && v.ctrl >> 4 ? noteName(sidNote(v.freq, player.chip.clock)) : "";
+
+let player, parts, total, ti = -1, segs = [];
+const players = [];
+let mode = "song", cur = null, feilView = "exact";
+const KEEP = "sidTracker.opened", KEEP_MAX = 8, INTRO = "sid-tracker:intro";
+// titles and composers come from the files' headers: text, never markup
+const txt = v => String(v).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+// one list, by title: the built-in tunes and the ones opened here alike
+function renderTunes() {
+  const list = TUNES.map((t, i) => [t, i]).sort(([a], [b]) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+  $("tunes").innerHTML = list.map(([t, i]) => `<option value="${i}">${txt(t.title)}${t.who ? " · " + txt(t.who) : ""}</option>`).join("");
+  $("tunes").value = String(ti);
+}
+const b64 = bytes => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
+function keepOpened() {
+  try { localStorage.setItem(KEEP, JSON.stringify(TUNES.filter(t => t.bytes).slice(-KEEP_MAX).map(t => ({ name: t.name, b64: b64(t.bytes) })))); } catch (e) {}
+}
+function entryFor(bytes, name) {
+  const sid = parseSid(bytes); // throws on anything that is not a SID file
+  return { bytes, name, title: sid.title && sid.title !== "<?>" ? sid.title : name.replace(/\.sid$/i, ""),
+    who: sid.author && sid.author !== "<?>" ? sid.author : "", by: [sid.author, sid.released].filter(x => x && x !== "<?>").join(" · ") };
+}
+try { for (const t of JSON.parse(localStorage.getItem(KEEP) || "[]")) if (!TUNES.some(x => x.b64 === t.b64)) TUNES.push(entryFor(Uint8Array.from(atob(t.b64), c => c.charCodeAt(0)), t.name)); } catch (e) {}
+renderTunes();
+// where a part lives: Dane's parts each have their own player at $x000; Hubbard's songs share one
+const where = p => player.kind === "dane" ? ` · $${hex(p.play & 0xFF00, 4)}` : "";
+const trackTitle = k => TUNES[ti].tracks?.[k];
+// a built-in tune compiled by compile.js: what reading it found is in a <script type="application/json">,
+// so it opens without being read again
+function openCompiled(t, sr) {
+  const el = t.rip && document.getElementById(t.rip);
+  if (!el || typeof RebuiltPlayer === "undefined") return null;
+  try { return new RebuiltPlayer(bytesOf(t), sr, true).load(JSON.parse(el.textContent)); } catch (e) { return null; } // read it instead
+}
+function loadTune(i) {
+  if (!players[i]) { const sr = ctx ? ctx.sampleRate : 48000; players[i] = openCompiled(TUNES[i], sr) || openTune(bytesOf(TUNES[i]), sr); } // the first tune, read at once
+  ti = i; player = players[i]; if (ctx) player.chip.setRate(ctx.sampleRate);
+  parts = player.rip.parts; total = player.rip.total;
+  const t = TUNES[i];
+  $("title").textContent = t.title;
+  $("tunes").value = String(i);
+  $("jPartLab").textContent = player.partName; $("jBypTog").hidden = !player.usesFilter;
+  updateFeilControls();
+  // ---- timeline
+  $("timeline").innerHTML = parts.map((p, k) =>
+    `<button class="seg" style="flex:${p.frames} 1 0" data-k="${k}" title="${trackTitle(k) || player.partName + " " + (k + 1)}${where(p)} · ${mmss(p.frames)}"><span>${k + 1}</span></button>`).join("");
+  segs = [...document.querySelectorAll(".seg")];
+  segs.forEach(el => el.addEventListener("click", ev => {
+    seek(firstNote(+el.dataset.k)); // a song starts at its first note, wherever on it you click
+  }));
+  lastPart = -1; drawn = []; drawnTimeRow = null; hist = []; songFrame = 0;
+  applySolo();
+}
+
+// ---- solo: one voice heard, the others muted in the mix
+let solo = -1;
+function applySolo() {
+  if (player) player.chip.mute = solo >= 0 && mode === "song" ? 7 & ~(1 << solo) : 0;
+  [0, 1, 2].forEach(j => {
+    const b = $("solo" + j); if (!b) return;
+    b.classList.toggle("on", j === solo); b.setAttribute("aria-pressed", j === solo);
+    b.closest(".voice").classList.toggle("muted", solo >= 0 && j !== solo);
+  });
+  if (typeof cur !== "undefined" && cur) drawSoloPiano(cur);
+}
+function setSolo(j) { solo = solo === j ? -1 : j; applySolo(); }
+
+// ---- peek: the voice under the mouse gets a white outline and the keyboard shows it, soloed or not.
+// The keyboard covers the bottom of the panels, so the pointer on it keeps the voice it came from
+let peek = -1;
+function setPeek(j) {
+  if (j === peek) return;
+  peek = j;
+  document.querySelectorAll(".voice").forEach((el, i) => el.classList.toggle("peek", i === peek));
+  if (typeof cur !== "undefined" && cur) drawSoloPiano(cur);
+}
+// Hover piano is a mode: a click on any voice (or the switch by the clock) turns it off, and on again.
+// The choice is remembered in this browser
+let peekOn = true;
+try { peekOn = localStorage.getItem("sid-tracker:hover-piano") !== "off"; } catch (e) {}
+function setPeekOn(on, j = -1) {
+  peekOn = on;
+  try { localStorage.setItem("sid-tracker:hover-piano", on ? "on" : "off"); } catch (e) {}
+  $("peekTog").setAttribute("aria-pressed", on); $("peekState").textContent = on ? "On" : "Off";
+  setPeek(on ? j : -1);
+}
+const voiceAt = e => { const v = mode === "song" && e.target.closest("#tracker .voice"); return v ? [...$("tracker").querySelectorAll(".voice")].indexOf(v) : -1; };
+document.addEventListener("pointermove", e => {
+  if (e.pointerType !== "mouse" || !peekOn || e.target.closest("#soloBar")) return;
+  setPeek(voiceAt(e));
+});
+document.addEventListener("pointerdown", e => {
+  if (e.pointerType !== "mouse" || e.button !== 0 || e.target.closest("button, a, input, select, label")) return; // the solo button solos
+  const j = voiceAt(e);
+  if (j >= 0) setPeekOn(!peekOn, j);
+});
+$("peekTog").addEventListener("click", () => setPeekOn(!peekOn));
+setPeekOn(peekOn);
+document.addEventListener("pointerout", e => { if (!e.relatedTarget) setPeek(-1); });
+
+// ---- solo piano: the soloed voice's note on a keyboard as the music plays. The key takes the waveform's
+// colour and fades with the envelope; a marker follows the exact pitch through slides and vibrato.
+const soloRanges = new Map();
+function soloRange(k, j) {
+  const key = ti + ":" + k + ":" + j;
+  if (!soloRanges.has(key)) {
+    const notes = player.usage(k).flatMap(u => u.notes[j] || []).filter(n => n >= 0 && n < 96);
+    let lo = notes.length ? Math.min(...notes) : 24, hi = notes.length ? Math.max(...notes) : 71;
+    lo = Math.floor(lo / 12) * 12; hi = Math.ceil((hi + 1) / 12) * 12 - 1;
+    while (hi - lo < 35) { if (lo >= 12 && hi - lo < 35) lo -= 12; if (hi < 95 && hi - lo < 35) hi += 12; if (lo < 12 && hi >= 95) break; }
+    soloRanges.set(key, { lo, hi });
+  }
+  return soloRanges.get(key);
+}
+function drawSoloPiano(s) {
+  // the hovered voice, else the soloed one
+  const j = mode === "song" ? (peek >= 0 ? peek : solo) : -1;
+  const show = j >= 0 && !!s && !s.jam && !!parts[s.part].voices.length;
+  if ($("soloBar").hidden === show) $("soloBar").hidden = !show;
+  if (!show) return;
+  const v = s.sid[j], clock = player.chip.clock, wave = v.ctrl >> 4;
+  const x = v.freq ? 12 * Math.log2(v.freq / (SID_C0 / clock)) : null; // the pitch in semitones, C-0 = 0
+  const { lo, hi } = soloRange(s.part, j), c = $("soloCv"); fit(c);
+  const g = c.getContext("2d"), W = c.width, H = c.height, k = dpr;
+  const isBlack = n => [1, 3, 6, 8, 10].includes(n % 12);
+  const whites = []; for (let n = lo; n <= hi; n++) if (!isBlack(n)) whites.push(n);
+  const ww = W / whites.length, top = 8 * k, kh = H - top, bh = kh * 0.6;
+  // each key's left edge and width
+  const keyAt = n => { if (!isBlack(n)) { const i = whites.indexOf(n); return [i * ww, ww]; } const i = whites.indexOf(n - 1); return [(i + 1) * ww - ww * 0.3, ww * 0.6]; };
+  const centre = n => { const [l, w] = keyAt(n); return l + w / 2; };
+  const lit = x !== null ? Math.round(x) : -1, inRange = lit >= lo && lit <= hi;
+  // the envelope sets the brightness: full while it is loud, fading through the release
+  const a = !wave || !inRange ? 0 : Math.min(1, v.env / 200);
+  const col = C.play;
+  g.clearRect(0, 0, W, H);
+  g.font = `600 ${11 * k}px "IBM Plex Mono", monospace`; g.textAlign = "center"; g.textBaseline = "alphabetic";
+  whites.forEach((n, i) => {
+    g.fillStyle = C.key; g.fillRect(i * ww + k, top, ww - 2 * k, kh);
+    if (n === lit && a > 0.02) { g.globalAlpha = a; g.fillStyle = col; g.fillRect(i * ww + k, top, ww - 2 * k, kh); g.globalAlpha = 1; }
+    if (n % 12 === 0 && ww > 12 * k) { g.fillStyle = C.keyink; g.fillText("C" + n / 12, i * ww + ww / 2, H - 6 * k); }
+  });
+  for (let n = lo; n <= hi; n++) if (isBlack(n)) {
+    const [l, w] = keyAt(n);
+    g.fillStyle = "#000000"; g.fillRect(l, top, w, bh);
+    if (n === lit && a > 0.02) { g.globalAlpha = a; g.fillStyle = col; g.fillRect(l, top, w, bh); g.globalAlpha = 1; }
+  }
+  // the exact pitch: a marker between key centres
+  if (x !== null && wave && v.env > 2 && x >= lo - 0.5 && x <= hi + 0.5) {
+    const f = Math.floor(x), t = x - f, px = f < lo ? centre(lo) : f >= hi ? centre(hi) : centre(f) + (centre(f + 1) - centre(f)) * t;
+    g.fillStyle = "#ffffff"; g.beginPath(); g.moveTo(px - 5 * k, 0); g.lineTo(px + 5 * k, 0); g.lineTo(px, top - k); g.fill();
+  }
+  const name = x !== null && wave && v.env > 2 ? noteName(Math.max(0, lit)) : "–";
+  if ($("soloV").textContent !== "Voice " + (j + 1)) $("soloV").textContent = "Voice " + (j + 1);
+  if ($("soloTag").hidden === (j === solo)) $("soloTag").hidden = j !== solo;
+  if ($("soloOff").hidden === (solo >= 0)) $("soloOff").hidden = solo < 0;
+  if ($("soloN").textContent !== name) $("soloN").textContent = name;
+  const wn = wave && v.env > 2 ? (WAVES[wave] || "mixed") + (v.ctrl & 1 ? "" : " · releasing") : "";
+  if ($("soloW").textContent !== wn) $("soloW").textContent = wn;
+}
+$("soloOff").addEventListener("click", () => setSolo(solo));
+new ResizeObserver(() => { if (cur) drawSoloPiano(cur); }).observe($("soloBar"));
+
+// ---- song mode: voice panels
+$("tracker").innerHTML = [0, 1, 2].map(j => `
+  <section class="voice">
+    <div class="vh">
+      <div class="vt"><span class="vn"><b>Voice ${j + 1}</b><button class="solo" id="solo${j}" data-j="${j}" aria-pressed="false" title="Solo voice ${j + 1} (key ${j + 1})" aria-label="Solo voice ${j + 1}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 12.5V11a6.5 6.5 0 0 1 13 0v1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="2" y="11.5" width="4.5" height="6" rx="1.5" fill="currentColor"/><rect x="13.5" y="11.5" width="4.5" height="6" rx="1.5" fill="currentColor"/></svg></button></span><span class="pat" id="pat${j}"></span><span id="tr${j}"></span></div>
+      <div class="meter"><span class="gate" id="gate${j}"></span><span class="wave" id="wave${j}">---</span><span class="env"><i id="env${j}"></i></span><span class="pitch" id="pitch${j}"></span></div>
+    </div>
+    <div class="grid" id="grid${j}"></div>
+    <div class="order" id="ord${j}"></div>
+  </section>`).join("") + `<div class="fxnote" id="fxnote" hidden></div>`;
+$("tracker").addEventListener("click", e => { const b = e.target.closest(".solo"); if (b) setSolo(+b.dataset.j); });
+
+let N = 21, drawn = [], lastPart = -1;
+let timeGrid = null, drawnTimeRow = null;
+const ro = new ResizeObserver(() => {
+  const h = $("grid0").clientHeight; if (!h) return;
+  const n = Math.max(5, Math.floor(h / 20)); N = n % 2 ? n : n - 1; drawn = [];
+  drawnTimeRow = null;
+  if (cur && !cur.jam) draw(cur);
+});
+
+function updateFeilControls() {
+  $("feilView").hidden = player.kind !== "feil" || mode !== "song";
+  $("feilView").querySelectorAll("[data-view]").forEach(b => {
+    const active = b.dataset.view === feilView;
+    b.classList.toggle("on", active);
+    b.setAttribute("aria-pressed", active);
+  });
+}
+$("feilView").addEventListener("click", e => {
+  const b = e.target.closest("[data-view]");
+  if (!b || b.dataset.view === feilView) return;
+  feilView = b.dataset.view;
+  drawn = []; drawnTimeRow = null;
+  updateFeilControls();
+  draw(cur);
+});
+
+function timeRowOf(s) {
+  if (!timeGrid || timeGrid.part !== s.part || timeGrid.view !== feilView) {
+    timeGrid = { part: s.part, view: feilView, ...player.timeRows(s.part, feilView === "snapped") };
+  }
+  const ticks = timeGrid.ticks, tick = Math.max(0, s.inPart - 1);
+  let lo = 0, hi = ticks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ticks[mid] <= tick) lo = mid + 1; else hi = mid;
+  }
+  return lo - 1;
+}
+function drawTimeGrid(s, part) {
+  const row = timeRowOf(s), { ticks, voices } = timeGrid, key = [s.part, feilView, row, N].join(",");
+  if (drawnTimeRow === key) return;
+  drawnTimeRow = key;
+  const center = (N - 1) / 2;
+  voices.forEach((voice, j) => {
+    let html = "";
+    for (let i = row - center; i <= row + center; i++) {
+      const cls = i === row ? " now" : "";
+      html += i >= 0 && i < ticks.length ? cell(voice, i, cls, 4) : blank(cls);
+    }
+    $("grid" + j).innerHTML = html;
+    $("pat" + j).textContent = ""; $("tr" + j).textContent = "";
+  });
+  $("feilTiming").textContent = `Tick ${ticks[row]} · ` + (feilView === "snapped"
+    ? `${part.grid.step} ticks per row · display only` : "Original timing");
+}
+
+function cell(pat, row, cls, digits = 2) {
+  const e = pat.rows[row];
+  const rn = `<b class="rn${row % 4 ? "" : " beat"}">${hex(row, digits)}</b>`;
+  let body;
+  if (!e) body = `<i class="dot">···</i><i></i><i class="dot">··</i><i class="dot">··</i>`;
+  else {
+    const nt = e.kind === "off" ? `<i class="nt off">===</i>` : e.kind === "hold" ? `<i class="nt hold">+++</i>`
+      : e.kind === "command" ? `<i class="dot">···</i>` : `<i class="nt">${noteName(e.note)}</i>`;
+    body = nt + `<i class="lg">${e.leg ? "~" : ""}</i>` +
+      (e.ins >= 0 ? `<i class="in">${hex(e.ins)}</i>` : `<i class="dot">··</i>`) +
+      (e.extra ? `<i class="fx">+${e.extra}</i>` : e.fx ? `<i class="fx">${e.fx}</i>` : e.cmd >= 0 ? `<i class="fx">${hex(e.cmd)}</i>` : `<i class="dot">··</i>`);
+  }
+  const detail = e?.details ? ` title="${e.details.join("&#10;")}"` : "";
+  return `<div class="r${cls}${row === 0 ? " top" : ""}"${detail}>${rn}${body}</div>`;
+}
+const blank = cls => `<div class="r${cls}"></div>`;
+function neighbours(list, oi) {
+  let next = -1, prev = -1;
+  for (let i = oi + 1; i < list.length; i++) if (!player.isTranspose(list[i])) { next = list[i]; break; }
+  if (next < 0) next = list[oi];
+  for (let i = oi - 1; i >= 0; i--) if (!player.isTranspose(list[i])) { prev = list[i]; break; }
+  return { next, prev };
+}
+function drawVoice(k, j, v) {
+  const key = [k, v.ptr, v.row, N, v.ordPos].join(",");
+  if (drawn[j] === key) return;
+  drawn[j] = key;
+  const list = parts[k].voices[j].list, num = player.patternNumber(k, j, v.ptr);
+  let oi = Math.min(v.ordPos, list.length - 1);
+  while (oi > 0 && list[oi] !== num) oi--;
+  const { next, prev } = neighbours(list, oi);
+  const pat = player.pattern(v.ptr);
+  const np = next >= 0 ? player.pattern(player.patternPtr(k, j, next)) : null;
+  const pp = prev >= 0 ? player.pattern(player.patternPtr(k, j, prev)) : null;
+  const c = (N - 1) / 2; let h = "";
+  for (let r = -c; r <= c; r++) {
+    const row = v.row + r, cls = r === 0 ? " now" : "";
+    if (row >= 0 && row < pat.len) h += cell(pat, row, cls);
+    else if (row >= pat.len) { const q = row - pat.len; h += np && q < np.len ? cell(np, q, cls + " ghost") : blank(cls); }
+    else { const q = pp ? pp.len + row : -1; h += q >= 0 ? cell(pp, q, cls + " ghost") : blank(cls); }
+  }
+  $("grid" + j).innerHTML = h;
+  $("pat" + j).textContent = num >= 0 ? player.blockName + " " + hex(num) : "";
+  $("tr" + j).textContent = v.trans ? "+" + v.trans : "";
+  const ord = $("ord" + j);
+  ord.innerHTML = list.map((b, i) => player.isTranspose(b) ? `<i class="t">+${b & 0x7F}</i>` : `<i class="${i === oi ? "cur" : ""}">${hex(b)}</i>`).join("");
+  const el = ord.children[oi];
+  if (el) ord.scrollLeft = el.offsetLeft - ord.clientWidth / 3;
+}
+function drawSong(s) {
+  const k = s.part, p = parts[k];
+  if (k !== lastPart) {
+    lastPart = k; drawn = [];
+    const fx = !p.voices.length;
+    $("fxnote").hidden = !fx;
+    if (fx) $("fxnote").innerHTML = `<b>${player.partName} ${k + 1} has no patterns.</b> It is a 2-second hand-coded effect at $${hex(p.play, 4)} that writes the SID registers straight from tables, so only the meters above move.`;
+    for (let j = 0; j < 3; j++) if (fx) { $("grid" + j).innerHTML = ""; $("ord" + j).innerHTML = ""; $("pat" + j).textContent = ""; $("tr" + j).textContent = ""; }
+  }
+  const shared = player.kind === "feil" && feilView !== "events";
+  $("tracker").classList.toggle("shared-time", shared);
+  if (shared) drawTimeGrid(s, p);
+  else {
+    if (player.kind === "feil") $("feilTiming").textContent = "Rows advance on notes and commands";
+    s.voices.forEach((v, j) => drawVoice(k, j, v));
+  }
+  s.sid.forEach((v, j) => {
+    $("wave" + j).textContent = WAVES[v.ctrl >> 4] || "---";
+    $("gate" + j).classList.toggle("on", !!(v.ctrl & 1));
+    $("env" + j).style.width = (v.env / 2.55).toFixed(1) + "%";
+    $("pitch" + j).textContent = pitchOf(v);
+  });
+  $("time").textContent = mmss(Math.min(s.frame, total)) + " / " + mmss(total);
+  $("partinfo").textContent = `${player.partName} ${k + 1} of ${parts.length}${where(p)} · ${mmss(s.inPart)} / ${mmss(p.frames)}`;
+  segs.forEach((el, i) => {
+    el.classList.toggle("cur", i === k);
+    if (i === k) el.style.setProperty("--p", Math.min(100, 100 * s.inPart / parts[i].frames).toFixed(2) + "%");
+  });
+}
+function drawFoot(s) {
+  const modes = ["LP", "BP", "HP"].filter((_, i) => s.mode >> i & 1).join("+") || "off";
+  const rf = !s.jam && s.rowFrames ? s.rowFrames : [];
+  $("foot").innerHTML =
+    `<span>Filter <b>${modes}</b><span class="cut"><i style="width:${(s.fc / 20.47).toFixed(1)}%"></i></span></span><span>cutoff <b>${hex(s.fc, 3)}</b> · resonance <b>${hex(s.res, 1)}</b></span>` +
+    `<span>Filtered voices ${[1, 2, 3].map(n => `<b class="${s.route >> (n - 1) & 1 ? "on1" : "offr"}">${n}</b>`).join(" ")} · volume <b>${hex(s.vol, 1)}</b></span>` +
+    (rf.length ? `<span>Rows last <b>${rf.join("/")}</b> ${player.callName || "frames"}${rf.length > 1 ? " (swing)" : ""}</span>` : "") +
+    (player.kind === "feil" ? "<span><b>NTSC · 60 Hz CIA</b></span>" : "") +
+    (!s.jam && !playing ? `<span class="keys">Paused · <b>↑</b> <b>↓</b> step a row · <b>Space</b> plays from here</span>` : "");
+}
+function draw(s) {
+  if (!s) return;
+  const track = trackTitle(s.part) || "";
+  if ($("trackName").textContent !== track) $("trackName").textContent = track;
+  if (s.jam) drawJam(s); else drawSong(s);
+  drawSoloPiano(s);
+  drawFoot(s);
+}
+
+// ---- instrument mode
+let jk = 0, jv = 0, jIns = 0, oct = 3, usage = [], sounding = -1, hist = [], lastRec = -1, adsr = [0, 0];
+const held = [];
+const traceFrames = () => Math.round(3 * player.chip.clock / player.frameCycles);
+const KEYS = { KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11, Comma: 12, KeyL: 13, Period: 14, Semicolon: 15, Slash: 16,
+  KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21, Digit7: 22, KeyU: 23, KeyI: 24, Digit9: 25, KeyO: 26, Digit0: 27, KeyP: 28 };
+const LABEL = "Z S X D C V G B H N J M Q 2 W 3 E R 5 T 6 Y 7 U I".split(" ");
+const BLACK = [1, 3, 6, 8, 10];
+(function buildPiano() {
+  const whites = [], blacks = [];
+  for (let s = 0; s <= 24; s++) (BLACK.includes(s % 12) ? blacks : whites).push({ s, wi: whites.length });
+  const ww = 100 / whites.length;
+  $("piano").innerHTML = whites.map(w => `<div class="wk" data-s="${w.s}"><span class="nn"></span><span>${LABEL[w.s]}</span></div>`).join("") +
+    blacks.map(b => `<div class="bk" data-s="${b.s}" style="left:${(b.wi * ww - ww * 0.3).toFixed(3)}%;width:${(ww * 0.6).toFixed(3)}%">${LABEL[b.s]}</div>`).join("");
+})();
+const keyEls = [...$("piano").querySelectorAll("[data-s]")].sort((a, b) => a.dataset.s - b.dataset.s);
+function labelPiano() {
+  keyEls.forEach(el => { const s = +el.dataset.s, nn = el.querySelector(".nn"); if (nn) nn.textContent = s % 12 === 0 ? "C" + (oct + s / 12) : ""; });
+  $("oct").textContent = oct;
+}
+function markKeys() {
+  const down = new Set(held.map(h => h.note - oct * 12));
+  keyEls.forEach(el => el.classList.toggle("down", down.has(+el.dataset.s)));
+}
+function startSound() {
+  ensureAudio();
+  if (!playing) { ctx.resume().catch(() => {}); playing = true; setIcon(); }
+}
+function sound(note, legato) {
+  startSound();
+  // a new (not legato) note starts the live trace once the player opens its gate for it
+  if (!legato) liveStart = { note, from: player.frame, wasOn: !!(player.chip.reg[jv * 7 + 4] & 1), sawOff: false };
+  player.jamNoteOn(jv, note, jIns, legato); sounding = note; markKeys();
+}
+function press(src, s) {
+  const note = oct * 12 + s;
+  if (note < 1 || note > 95 || held.some(h => h.src === src)) return;
+  const legato = held.length > 0 && $("jLeg").checked;
+  held.push({ src, note }); sound(note, legato);
+}
+function release(src) {
+  const i = held.findIndex(h => h.src === src); if (i < 0) return;
+  const top = i === held.length - 1; held.splice(i, 1);
+  if (!top) return markKeys();
+  if (held.length) sound(held[held.length - 1].note, $("jLeg").checked);
+  else { player.jamNoteOff(jv); sounding = -1; markKeys(); liveLetGo = true; }
+}
+function releaseAll() {
+  if ((held.length || sounding >= 0) && player.jam) { player.jamNoteOff(jv); liveLetGo = true; }
+  held.length = 0; sounding = -1; markKeys();
+}
+const sum = a => a.reduce((x, y) => x + y, 0);
+function renderJamControls() {
+  $("jParts").innerHTML = parts.map((p, i) => `<button class="chip${i === jk ? " on" : ""}" data-k="${i}"${p.voices.length ? "" : " disabled"} title="${trackTitle(i) || player.partName + " " + (i + 1)}${p.voices.length ? "" : " is a hand-coded effect with no instruments"}">${i + 1}</button>`).join("");
+  $("jIns").innerHTML = usage.map(u => `<button class="chip${u.ins === jIns ? " on" : ""}" data-i="${u.ins}" title="Instrument ${hex(u.ins)}: ${u.uses.map((n, j) => `voice ${j + 1} ${n}`).join(", ")} notes">${hex(u.ins)}<span class="dots">${u.uses.map(n => `<i class="${n ? "u" : ""}"></i>`).join("")}</span></button>`).join("");
+  const u = usage.find(u => u.ins === jIns);
+  $("jVoice").innerHTML = [0, 1, 2].map(j => `<button class="chip${j === jv ? " on" : ""}" data-j="${j}">${j + 1}<small>${u.uses[j]} notes</small></button>`).join("");
+  const n = u.uses[jv];
+  $("jnote").textContent = player.rebuilt
+    ? `Keys Z to M and Q to I play two octaves, - and = change octave.`
+    : n ? `Instrument ${hex(jIns)} plays ${n} notes on voice ${jv + 1} in this ${player.partName.toLowerCase()}. Keys Z to M and Q to I play two octaves, - and = change octave, ← and → change instrument.`
+    : player.kind === "dane" ? `The song never plays instrument ${hex(jIns)} on voice ${jv + 1}. Dane's build leaves out code a voice never needs, so it can sound different here.`
+    : player.kind === "feil" ? `Instrument ${hex(jIns)} uses settings from another voice in this tune. The filter routing follows the voice you select.`
+    : `The song never plays instrument ${hex(jIns)} on voice ${jv + 1}. Hubbard's player runs the same code for all three voices, so it sounds as it would there.`;
+  labelPiano();
+  if (jTab === "setup") showSetup();
+}
+function pickIns(ins, keepVoice) {
+  releaseAll(); jIns = ins;
+  const u = usage.find(u => u.ins === ins);
+  if (!keepVoice) jv = u.uses.indexOf(Math.max(...u.uses));
+  const notes = u.notes[jv].slice().sort((a, b) => a - b);
+  if (notes.length) oct = Math.max(0, Math.min(6, Math.floor(notes[notes.length >> 1] / 12)));
+  adsr = [0, 0]; renderJamControls();
+}
+function jamPart(k) {
+  releaseAll();
+  jk = k; player.jamStart(k); player.jam.bypass = $("jByp").checked;
+  usage = player.usage(k); hist = []; lastRec = -1; queue = []; toNext = 0;
+  const best = usage.slice().sort((a, b) => sum(b.uses) - sum(a.uses))[0];
+  pickIns(best.ins);
+  cur = player.jamSnapshot(); draw(cur);
+}
+$("jParts").addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b && !b.disabled) jamPart(+b.dataset.k); });
+$("jIns").addEventListener("click", e => { const b = e.target.closest("[data-i]"); if (b) pickIns(+b.dataset.i); });
+$("jVoice").addEventListener("click", e => { const b = e.target.closest("[data-j]"); if (b) { releaseAll(); jv = +b.dataset.j; pickIns(jIns, true); } });
+const setOct = d => { releaseAll(); oct = Math.max(0, Math.min(6, oct + d)); labelPiano(); };
+$("octDn").addEventListener("click", () => setOct(-1));
+$("octUp").addEventListener("click", () => setOct(1));
+$("jByp").addEventListener("change", e => { if (player.jam) player.jam.bypass = e.target.checked; });
+const piano = $("piano"); let ptr = null;
+piano.addEventListener("pointerdown", e => {
+  const k = e.target.closest("[data-s]"); if (!k) return;
+  e.preventDefault(); try { piano.setPointerCapture(e.pointerId); } catch (_) {}
+  ptr = { id: e.pointerId, s: +k.dataset.s }; press("ptr", ptr.s);
+});
+piano.addEventListener("pointermove", e => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY), k = el && el.closest && el.closest("#piano [data-s]");
+  if (!k || +k.dataset.s === ptr.s) return;
+  ptr.s = +k.dataset.s; const h = held.find(h => h.src === "ptr");
+  if (h && held[held.length - 1] === h) { h.note = oct * 12 + ptr.s; sound(h.note, $("jLeg").checked); }
+});
+const ptrUp = e => { if (ptr && e.pointerId === ptr.id) { ptr = null; release("ptr"); } };
+piano.addEventListener("pointerup", ptrUp); piano.addEventListener("pointercancel", ptrUp);
+addEventListener("blur", releaseAll);
+
+// ---- instrument setup: one note played on the bench, measured call by call, then read back as chains
+// of steps the way a tracker lays out its wave, pulse and filter tables
+let jTab = "live", setup = null;
+const ATT = [2, 8, 16, 24, 38, 56, 68, 80, 100, 250, 500, 800, 1000, 3000, 5000, 8000];
+const DEC = [6, 24, 48, 72, 114, 168, 204, 240, 300, 750, 1500, 2400, 3000, 9000, 15000, 24000];
+const msOf = v => v >= 1000 ? +(v / 1000).toFixed(1) + " s" : v + " ms";
+const waveName = c => (c >> 4 ? WAVES[c >> 4] || "$" + hex(c >> 4, 1) + "0" : "no wave") + (c & 8 ? " test" : "") + (c & 4 ? " ring" : "") + (c & 2 ? " sync" : "");
+const semisOf = (v, note) => v.freq ? 12 * Math.log2(v.freq / (SID_C0 / player.chip.clock * 2 ** (note / 12))) : null;
+const signed = x => (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x);
+function setTab(v) {
+  jTab = v;
+  $("jTabs").querySelectorAll("[data-v]").forEach(b => { b.classList.toggle("on", b.dataset.v === v); b.setAttribute("aria-pressed", b.dataset.v === v); });
+  document.querySelector(".jview").hidden = v !== "live"; $("setup").hidden = v !== "setup";
+  if (v === "setup") showSetup();
+}
+$("jTabs").addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (b) setTab(b.dataset.v); });
+
+// play one note of the instrument on the bench: up to 30 calls for the gate to open, 2 s held, 0.6 s released
+function measureIns(k, ins, j, note) {
+  const P = player, perSec = P.chip.clock / P.frameCycles, hold = Math.round(2 * perSec), tail = Math.round(0.6 * perSec);
+  releaseAll(); P.jamStart(k); P.jam.bypass = false;
+  for (let i = 0; i < 30 && (P.jam.busy || P.jam.queue.length); i++) P.jamStep(); // the bench's own first calls
+  const spf = P.chip.fs / P.chip.os * P.frameCycles / P.chip.clock, buf = new Float32Array(Math.ceil(spf) + 2), fr = [];
+  let acc = 0;
+  const call = () => {
+    P.jamStep(); acc += spf; const n = Math.floor(acc); acc -= n; P.chip.render(buf, 0, n); // the envelope runs in the chip
+    const s = P.jamSnapshot(); fr.push({ ...s.sid[j], fc: s.fc, res: s.res, route: s.route, mode: s.mode });
+  };
+  P.jamNoteOn(j, note, ins, false);
+  let t0 = -1;
+  while (fr.length < 30 && t0 < 0) { call(); if (fr[fr.length - 1].ctrl & 1) t0 = fr.length - 1; }
+  if (t0 < 0) t0 = 0;
+  while (fr.length < t0 + hold) call();
+  P.jamNoteOff(j); const tOff = fr.length;
+  for (let i = 0; i < tail; i++) call();
+  // the bench as it was
+  P.jamStart(k); P.jam.bypass = $("jByp").checked; queue = []; toNext = 0; hist = []; lastRec = -1;
+  return { fr, t0, tOff, perSec, note, j };
+}
+// the shortest repeat a list settles into at its end: keys[from..from+len) then repeats to the end.
+// A repeat of one is a value that holds; a longer one must be heard at least twice.
+function tailLoop(keys) {
+  const n = keys.length;
+  for (let len = 1; len <= n >> 1; len++) {
+    let s = n; while (s - 1 - len >= 0 && keys[s - 1] === keys[s - 1 - len]) s--;
+    if (n - s >= Math.max(len, 3)) return { from: s - len, len };
+  }
+  return null;
+}
+// waveform and pitch: one step per run of calls with the same waveform and the same note (or a glide between notes)
+function waveChain(m) {
+  const keys = [], info = [];
+  for (let f = m.t0; f < m.tOff; f++) {
+    const v = m.fr[f], x = semisOf(v, m.note), w = v.ctrl & 0xFE;
+    const pk = x === null ? "-" : Math.abs(x - Math.round(x)) <= 0.45 ? Math.round(x) : "g";
+    keys.push(w + ":" + pk); info.push({ w, x, pk });
+  }
+  return chainOf(keys, info, (st, i) => {
+    st.lo = Math.min(st.lo, info[i].x ?? 0); st.hi = Math.max(st.hi, info[i].x ?? 0); st.to = info[i].x;
+    if (typeof info[i].pk === "number") st.dev = Math.max(st.dev, Math.abs(info[i].x - info[i].pk));
+  }, i => ({ w: info[i].w, pk: info[i].pk, from: info[i].x, to: info[i].x, lo: info[i].x ?? 0, hi: info[i].x ?? 0, dev: 0 }));
+}
+// pulse width or cutoff: one step per run with the same change every call
+// pulse width or cutoff: runs of one value, then ramps of runs that move by the same amount after the same
+// number of calls ("+$64 every 4 calls"); a ramp needs three runs, two are just two values
+function rampChain(vals) {
+  const loop = tailLoop(vals.map(String)), looping = loop && loop.len > 1, end = loop ? loop.from + loop.len : vals.length;
+  const runs = [];
+  for (let i = 0; i < end; i++) {
+    const inLoop = looping && i >= loop.from, r = runs[runs.length - 1];
+    if (r && r.v === vals[i] && r.inLoop === inLoop && !(looping && i === loop.from)) r.n++;
+    else runs.push({ v: vals[i], n: 1, f: i, inLoop });
+  }
+  const steps = [];
+  runs.forEach((r, i) => {
+    const s = steps[steps.length - 1], lastRun = i === runs.length - 1 && !(loop && loop.len === 1); // a value that settles is its own step
+    if (s && s.inLoop === r.inLoop && (s.runs === 1 || (r.v - s.b === s.d && (r.n === s.every || lastRun && r.n < s.every)))) {
+      if (s.runs === 1) { s.d = r.v - s.b; s.every = r.n; }
+      s.b = r.v; s.n += r.n; s.runs++; s.parts.push(r); return;
+    }
+    steps.push({ a: r.v, b: r.v, n: r.n, f: r.f, inLoop: r.inLoop, runs: 1, parts: [r] });
+  });
+  const out = steps.flatMap(s => s.runs === 2 ? s.parts.map(r => ({ a: r.v, b: r.v, n: r.n, f: r.f, inLoop: r.inLoop, runs: 1 })) : [s]);
+  if (out.length) { const l = out[out.length - 1]; if (loop && loop.len === 1) l.holds = true; else if (!loop) l.open = true; }
+  return { steps: out, loop: looping ? loop : null };
+}
+function chainOf(keys, vals, grow, make, same) {
+  const loop = tailLoop(keys), end = loop ? loop.from + loop.len : keys.length, steps = [];
+  const looping = loop && loop.len > 1;
+  for (let i = 0; i < end; i++) {
+    const inLoop = looping && i >= loop.from, last = steps[steps.length - 1];
+    const fits = last && last.inLoop === inLoop && !(looping && i === loop.from) && (same ? same(last, i) : last.key === keys[i]);
+    if (fits) { last.n++; grow(last, i); continue; }
+    steps.push({ key: keys[i], n: 1, f: i, inLoop, ...make(i) });
+  }
+  if (loop && loop.len === 1 && steps.length) steps[steps.length - 1].holds = true;
+  if (!loop && steps.length) steps[steps.length - 1].open = true; // still changing when the key was let go
+  return { steps, loop: looping ? loop : null };
+}
+
+function showSetup() {
+  const u = usage.find(u => u.ins === jIns); if (!u) return;
+  const notes = (u.notes[jv].length ? u.notes[jv] : u.notes.flat()).slice().sort((a, b) => a - b);
+  const note = notes.length ? notes[notes.length >> 1] : oct * 12 + 12;
+  const key = [ti, jk, jIns, jv, note].join(",");
+  if (!setup || setup.key !== key) { setup = { key, m: measureIns(jk, jIns, jv, note), data: player.insSetup(jk, jIns) }; live = null; liveStart = null; }
+  const { m, data } = setup, unit = player.callName && player.callName !== "frames" ? "calls" : "frames";
+  const n1 = n => n + " " + (n === 1 ? unit.slice(0, -1) : unit);
+  $("sWhat").innerHTML = `<b>Instrument ${hex(jIns)}</b> played on voice ${jv + 1} at <b>${noteName(note)}</b>, its usual note here, held for 2 s and let go. ` +
+    `Every column below is one ${unit.slice(0, -1)} of the player (${Math.round(m.perSec)} a second); the chains read those back as steps, ` +
+    `the way a tracker lays out its wave, pulse and filter tables.`;
+  const gated = m.fr.slice(m.t0, m.tOff);
+  // ---- envelope
+  const g0 = m.fr[m.t0], env = [];
+  if (m.t0 > 0) {
+    const h = m.fr[m.t0 - 1];
+    env.push(`<div class="st hr" data-f="-1"><span class="n">before</span><b>Hard restart</b><small>${n1(m.t0)} with the gate off</small><small>AD ${hex(h.ad)} · SR ${hex(h.sr)}</small></div>`);
+  }
+  let ad = g0.ad, sr = g0.sr;
+  env.push(`<div class="st" data-f="0"><span class="n">gate on</span><b>AD ${hex(ad)} · SR ${hex(sr)}</b><small>attack ${msOf(ATT[ad >> 4])} · decay ${msOf(DEC[ad & 15])}</small><small>sustain ${sr >> 4}/15</small></div>`);
+  gated.forEach((v, i) => {
+    if (v.ad === ad && v.sr === sr) return;
+    ad = v.ad; sr = v.sr;
+    env.push(`<div class="st" data-f="${i}"><span class="n">after ${n1(i)}</span><b>AD ${hex(ad)} · SR ${hex(sr)}</b><small>set while the note plays</small></div>`);
+  });
+  const rel = m.fr[m.tOff] || g0;
+  env.push(`<div class="st" data-f="off"><span class="n">gate off</span><b>Release ${msOf(DEC[rel.sr & 15])}</b><small>SR ${hex(rel.sr)}</small></div>`);
+  // ---- wave and pitch
+  const wv = waveChain(m);
+  const pitchText = s => s.pk === "-" ? "no pitch" : s.pk === "g" ? `glide ${(s.from ?? 0).toFixed(1)} → ${(s.to ?? 0).toFixed(1)}`
+    : s.pk === 0 ? "the note" : signed(s.pk) + " semitones";
+  const wStep = (s, i) => `<div class="st" data-i="${i}"><span class="n">${i + 1}</span><b>${waveName(s.w)}</b><small>${pitchText(s)}${s.dev > 0.08 ? ` · vibrato ±${Math.round(s.dev * 100)} cents` : ""}</small><small>${s.holds ? "holds" : s.open ? n1(s.n) + ", still going" : n1(s.n)}</small></div>`;
+  // ---- pulse
+  const usesPulse = gated.some(v => v.ctrl & 0x40);
+  const pv = usesPulse ? rampChain(gated.map(v => v.pw & 0xFFF)) : null;
+  const rate = s => (s.d < 0 ? "−$" : "+$") + hex(Math.abs(s.d), s.d && Math.abs(s.d) < 256 ? 2 : 3) + (s.every > 1 ? " every " + n1(s.every) : " a " + unit.slice(0, -1));
+  const rStep = (s, i) => `<div class="st" data-i="${i}"><span class="n">${i + 1}</span><b>${s.runs > 1 ? "$" + hex(s.a, 3) + " → $" + hex(s.b, 3) : "$" + hex(s.a, 3)}</b><small>${s.runs > 1 ? rate(s) : s.holds ? "holds" : "stays"}</small><small>${s.holds ? "" : s.open ? n1(s.n) + ", still going" : n1(s.n)}</small></div>`;
+  const pStep = rStep;
+  // ---- filter
+  const routed = gated.some(v => v.route >> m.j & 1);
+  const fv = routed ? rampChain(gated.map(v => v.fc)) : null;
+  const fStep = rStep;
+  const flow = (c, step, name) => {
+    const before = c.steps.filter(s => !s.inLoop), inside = c.steps.filter(s => s.inLoop), arrow = `<i class="ar">→</i>`;
+    let h = before.map(step).join(arrow);
+    if (inside.length) h += (h ? arrow : "") + `<div class="lp"><span class="lt">loop · every ${n1(c.loop.len)}</span>${inside.map((s, i) => step(s, before.length + i)).join(arrow)}<span class="back">↺ to ${before.length + 1}</span></div>`;
+    return `<div class="flow" data-c="${name}">${h}</div>`;
+  };
+  const modes = ["LP", "BP", "HP"].filter((_, i) => gated[0].mode >> i & 1).join("+") || "no filter type";
+  $("sChains").innerHTML =
+    `<div class="cl">Envelope</div><div class="flow" data-c="e">${env.join(`<i class="ar">→</i>`)}</div>` +
+    `<div class="cl">Wave</div>${flow(wv, wStep, "w")}` +
+    `<div class="cl">Pulse</div>${pv ? flow(pv, pStep, "p") : `<div class="none">No pulse waveform while the note is held</div>`}` +
+    `<div class="cl">Filter</div>${fv ? flow(fv, fStep, "f") + `<div class="none fnote">Resonance ${hex(gated[0].res, 1)} · ${modes}. The filter is shared by all three voices${player.rebuilt ? "" : ", so the song may have set some of this"}.</div>` : `<div class="none">Voice ${m.j + 1} is not routed through the filter</div>`}`;
+  $("sData").innerHTML = data
+    ? `<h3>From the player's data</h3><div class="what">${data.source}</div><table class="sdata">${data.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2] || ""}</td></tr>`).join("")}</table>`
+    : `<h3>From the player's data</h3><div class="what">The ${player.playerName} reader finds this instrument's notes but does not decode how the player stores it, so everything above is measured.</div>`;
+  setup.wv = wv; setup.pv = pv; setup.fv = fv;
+  drawSetup();
+}
+// the measured note: waveform, pitch against the note played, pulse width, cutoff, envelope and gate, one column per call
+function drawSetup() {
+  if (!setup || jTab !== "setup") return;
+  const { m, wv, pv, fv } = setup, c = $("sCv");
+  const lanes = [["Wave", 16], ["Pitch", 64], ...(pv ? [["Pulse", 40]] : []), ...(fv ? [["Cutoff", 40]] : []), ["Envelope", 52], ["Gate", 6]];
+  const gap = 8, axis = 16, hpx = lanes.reduce((a, l) => a + l[1] + gap, 0) + axis;
+  $("sTl").style.setProperty("--tlh", hpx + "px");
+  // a note held longer than the measurement widens the timeline, up to 10 s
+  const L = live, span = L ? Math.min(m.t0 + L.fr.length + Math.round(0.3 * m.perSec), m.t0 + Math.round(LIVE_MAX * m.perSec)) : 0;
+  fit(c); const g = c.getContext("2d"), W = c.width, H = c.height, k = dpr, left = 64 * k, n = Math.max(m.fr.length, span), cw = (W - left) / n;
+  const dim = L ? 0.35 : 1, LX = i => X(m.t0 + i);
+  g.fillStyle = C.panel; g.fillRect(0, 0, W, H);
+  g.font = `${12 * k}px "IBM Plex Mono", monospace`; g.textBaseline = "middle";
+  const X = f => left + f * cw, cwi = Math.ceil(cw) + 0.5;
+  // the loop, shaded behind everything
+  if (wv.loop) { g.fillStyle = alpha(C.play, 0.12); g.fillRect(X(m.t0 + wv.loop.from), 0, X(m.tOff) - X(m.t0 + wv.loop.from), H - axis * k); }
+  let y = 0;
+  const lane = (name, h, draw) => {
+    const y0 = y * k, hh = h * k;
+    g.fillStyle = C.lane; g.fillRect(left, y0, W - left, hh);
+    g.fillStyle = C.soft; g.fillText(name, 6 * k, y0 + hh / 2);
+    draw(y0, hh); y += h + gap;
+  };
+  const line = (vals, y0, hh, lo, hi, col, at = X) => {
+    g.strokeStyle = col; g.lineWidth = 2 * k; g.beginPath(); let pen = false;
+    vals.forEach((v, f) => {
+      if (v === null) { pen = false; return; }
+      const yy = y0 + hh - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo || 1) * hh;
+      if (pen) g.lineTo(at(f), yy); else g.moveTo(at(f), yy); g.lineTo(at(f + 1), yy); pen = true;
+    });
+    g.stroke();
+  };
+  // the note being played, at full strength over the dimmed measurement
+  const played = (name, y0, hh, lo, hi) => {
+    if (!L) return;
+    if (name === "Wave") L.fr.forEach((v, i) => { const w = v.ctrl >> 4; if (w) { g.fillStyle = WCOL[w] || "#ffffff"; g.fillRect(LX(i), y0 + hh / 2, cwi, hh / 2); } });
+    if (name === "Pitch") line(L.fr.map(v => semisOf(v, L.note)), y0 + 3 * k, hh - 6 * k, lo, hi, C.play, LX);
+    if (name === "Pulse") line(L.fr.map(v => v.ctrl & 0x40 ? v.pw & 0xFFF : null), y0 + 2 * k, hh - 4 * k, 0, 4095, C.play, LX);
+    if (name === "Cutoff") line(L.fr.map(v => v.fc), y0 + 2 * k, hh - 4 * k, 0, 2047, C.play, LX);
+    if (name === "Envelope") L.fr.forEach((v, i) => { const eh = v.env / 255 * hh; g.fillStyle = alpha(C.play, 0.8); g.fillRect(LX(i), y0 + hh - eh, cwi, eh); });
+    if (name === "Gate") L.fr.forEach((v, i) => { if (v.ctrl & 1) { g.fillStyle = C.play; g.fillRect(LX(i), y0, cwi, hh); } });
+  };
+  let plo = -1, phi = 1;
+  for (const [name, h] of lanes) lane(name, h, (y0, hh) => {
+    if (name === "Wave" && L) hh /= 2; // the top half: the played note takes the bottom half
+    if (name === "Wave") m.fr.forEach((v, f) => { const w = v.ctrl >> 4; if (w) { g.fillStyle = WCOL[w] || "#ffffff"; g.fillRect(X(f), y0, cwi, hh); } });
+    if (name === "Pitch") {
+      const xs = m.fr.map(v => semisOf(v, m.note)), ok = xs.filter(x => x !== null);
+      const lo = plo = Math.min(-1, ...ok), hi = phi = Math.max(1, ...ok), z = y0 + hh - (0 - lo) / (hi - lo) * hh;
+      g.fillStyle = C.edge; g.fillRect(left, Math.round(z - k), W - left, 2 * k);
+      g.fillStyle = C.dim; g.textAlign = "right"; g.fillText(noteName(m.note), W - 4 * k, z - 7 * k); g.textAlign = "left";
+      line(xs, y0 + 3 * k, hh - 6 * k, lo, hi, "#ffffff");
+    }
+    if (name === "Pulse") line(m.fr.map(v => v.ctrl & 0x40 ? v.pw & 0xFFF : null), y0 + 2 * k, hh - 4 * k, 0, 4095, WCOL[4]);
+    if (name === "Cutoff") line(m.fr.map(v => v.fc), y0 + 2 * k, hh - 4 * k, 0, 2047, C.fx);
+    if (name === "Envelope") m.fr.forEach((v, f) => { const eh = v.env / 255 * hh; g.fillStyle = alpha("#ffffff", 0.7); g.fillRect(X(f), y0 + hh - eh, cwi, eh); });
+    if (name === "Gate") m.fr.forEach((v, f) => { if (v.ctrl & 1) { g.fillStyle = C.play; g.fillRect(X(f), y0, cwi, hh); } });
+    // dim the measurement with one wash (see-through columns would stack into stripes), then the played note on top
+    const full = name === "Wave" && L ? hh * 2 : hh;
+    if (L) { g.fillStyle = alpha(C.panel, 0.7); g.fillRect(left, y0, W - left, full); }
+    played(name, y0, full, plo, phi);
+  });
+  // key down, key up and the seconds
+  const ay = H - axis * k;
+  g.globalAlpha = dim;
+  for (const [f, t] of [[m.t0, "key down"], [m.tOff, "key up"]]) { g.fillStyle = "#ffffff"; g.fillRect(Math.round(X(f)), 0, 2 * k, ay); if (!L || f === m.t0) g.fillText(t, X(f) + 4 * k, ay + 8 * k); }
+  g.globalAlpha = 1;
+  const marks = [m.t0, m.tOff];
+  if (L && L.rel >= 0) { const x = Math.round(LX(L.rel)); g.fillStyle = C.play; g.fillRect(x, 0, 2 * k, ay); g.fillText("let go", x + 4 * k, ay + 8 * k); marks.push(m.t0 + L.rel); }
+  if (L && L.rec) {
+    const x = Math.round(LX(L.fr.length)); g.fillStyle = "#ffffff"; g.fillRect(x - k, 0, 2 * k, ay);
+    g.beginPath(); g.moveTo(x - 5 * k, 0); g.lineTo(x + 5 * k, 0); g.lineTo(x, 7 * k); g.fill();
+  }
+  g.fillStyle = C.dim;
+  // seconds, as often as they fit, kept clear of the key labels
+  const every = 0.5 * m.perSec * cw >= 56 * k ? 0.5 : 1, clear = x => marks.every(f => x < X(f) - 30 * k || x > X(f) + 70 * k);
+  for (let t = every; t * m.perSec < n; t += every) { const f = m.t0 + t * m.perSec, x = X(f) - 8 * k; if (f < n && clear(x) && x < W - 30 * k) g.fillText(t + " s", x, ay + 8 * k); }
+}
+new ResizeObserver(() => drawSetup()).observe($("sTl"));
+
+function drawJam(s) {
+  const v = s.sid[jv];
+  if (!(v.ad === 0x0F && v.sr === 0x00)) adsr = [v.ad, v.sr]; // skip the hard-restart values
+  $("time").textContent = player.partName + " " + (s.part + 1);
+  $("partinfo").textContent = `Instrument ${hex(jIns)} on voice ${jv + 1}`;
+  // every value keeps its width (the font is monospaced), so nothing after it moves as it changes
+  const wave = (WAVES[v.ctrl >> 4] || "none") + (v.ctrl & 8 ? " test" : "") + (v.ctrl & 2 ? " sync" : "") + (v.ctrl & 4 ? " ring" : "");
+  $("jread").innerHTML =
+    `<span>Gate <b>${(v.ctrl & 1 ? "on" : "off").padEnd(3)}</b></span>` +
+    `<span>Attack/decay <b>${hex(adsr[0])}</b> · sustain/release <b>${hex(adsr[1])}</b></span><span>Pulse width <b>${hex(v.pw, 3)}</b></span><span>Pitch <b>${(pitchOf(v) || "–").padEnd(3)}</b></span>` +
+    `<span>Waveform <b>${hex(v.ctrl)}</b> ${wave.padEnd(19)}</span>`;
+}
+// the note being played, call by call as it is heard, from the gate opening until the release has died away
+const LIVE_MAX = 10;
+let live = null, liveStart = null, liveLetGo = false, liveDirty = false;
+function liveRec(s) {
+  if (jTab !== "setup" || !setup) return;
+  const v = s.sid[jv], gate = v.ctrl & 1, S = liveStart, perSec = setup.m.perSec;
+  if (S && s.frame >= S.from) {
+    if (!gate) S.sawOff = true;
+    // a voice still sounding the last note must close its gate first (hard restart), or give up waiting after 0.3 s
+    if (gate && (S.sawOff || !S.wasOn || s.frame - S.from > 0.3 * perSec)) { live = { fr: [], rel: -1, rec: true, note: S.note }; liveStart = null; liveLetGo = false; }
+  }
+  if (!live || !live.rec) return;
+  live.fr.push(v); liveDirty = true;
+  const i = live.fr.length - 1;
+  if (liveLetGo && !gate) { live.rel = i; liveLetGo = false; }
+  const after = live.rel >= 0 ? i - live.rel : -1;
+  if (after > 3 * perSec || after > 0.3 * perSec && v.env === 0 || i >= LIVE_MAX * perSec) live.rec = false;
+}
+// light up the step of each chain that is sounding now
+function markSteps() {
+  const L = live && live.rec ? live : null, i = L ? L.fr.length - 1 : -1;
+  const at = c => {
+    if (!L || !c || !c.steps.length) return -1;
+    let g = i; const lp = c.loop;
+    if (lp && g >= lp.from + lp.len) g = lp.from + (g - lp.from) % lp.len;
+    const k = c.steps.findIndex(s => g >= s.f && g < s.f + s.n);
+    return k < 0 ? c.steps.length - 1 : k;
+  };
+  const want = { w: at(setup.wv), p: at(setup.pv), f: at(setup.fv) };
+  $("sChains").querySelectorAll(".flow[data-c]").forEach(fl => {
+    const c = fl.dataset.c, boxes = [...fl.querySelectorAll(".st")];
+    let on = -1;
+    if (L && c === "e") boxes.forEach((b, k) => { const f = b.dataset.f; if (L.rel >= 0 ? f === "off" : f !== "off" && +f <= i) on = k; });
+    boxes.forEach((b, k) => b.classList.toggle("now", c === "e" ? k === on : +b.dataset.i === want[c]));
+  });
+}
+function record(s) {
+  if (!s.jam || s.frame === lastRec) return;
+  liveRec(s);
+  lastRec = s.frame; hist.push(s.sid[jv]); if (hist.length > traceFrames()) hist.shift();
+}
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+const fit = c => { const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } };
+const scopeQ = [];
+function scopeSamples(now, len) {
+  if (!ctx || !scopeQ.length) return null;
+  const sr = ctx.sampleRate; let e = scopeQ.length - 1;
+  while (e > 0 && scopeQ[e].t > now) e--;
+  let pos = Math.min(scopeQ[e].d.length, Math.floor((now - scopeQ[e].t) * sr));
+  if (pos <= 0) return null;
+  const out = new Float32Array(len); let w = len;
+  while (w > 0 && e >= 0) {
+    const d = scopeQ[e].d, take = Math.min(pos, w);
+    out.set(d.subarray(pos - take, pos), w - take); w -= take;
+    if (--e >= 0) pos = scopeQ[e].d.length;
+  }
+  return w > 0 ? null : out;
+}
+function drawScope(now) {
+  const c = $("scope"); fit(c); const g = c.getContext("2d"), W = c.width, H = c.height;
+  g.fillStyle = C.panel; g.fillRect(0, 0, W, H);
+  const n = 960, s = playing ? scopeSamples(now, n * 2) : null;
+  if (!s) return;
+  let t0 = 0; for (let i = 1; i < n; i++) if (s[i - 1] < 0 && s[i] >= 0) { t0 = i; break; }
+  g.strokeStyle = C.play; g.lineWidth = 2 * dpr; g.lineJoin = "round"; g.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = i / (n - 1) * W, y = H / 2 - Math.max(-1, Math.min(1, s[t0 + i] * 1.6)) * (H / 2 - 4 * dpr);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  }
+  g.stroke();
+}
+function drawTrace() {
+  const c = $("trace"); fit(c); const g = c.getContext("2d"), W = c.width, H = c.height;
+  g.fillStyle = C.panel; g.fillRect(0, 0, W, H);
+  const top = 12 * dpr, bot = 8 * dpr, gap = 4 * dpr, mid = H - top - bot - 2 * gap, cw = W / traceFrames();
+  g.fillStyle = C.lane; g.fillRect(0, top + gap, W, mid);
+  hist.forEach((v, i) => {
+    const x = W - (hist.length - i) * cw, w = v.ctrl >> 4, cwi = Math.ceil(cw) + 0.5;
+    if (w) { g.fillStyle = WCOL[w] || "#ffffff"; g.fillRect(x, 0, cwi, top); }
+    const eh = v.env / 255 * mid; g.fillStyle = alpha("#ffffff", 0.7); g.fillRect(x, top + gap + mid - eh, cwi, eh);
+    if (v.ctrl & 1) { g.fillStyle = C.play; g.fillRect(x, H - bot, cwi, bot); }
+  });
+}
+
+// ---- audio
+let ctx = null, node = null, queue = [], toNext = 0, playing = false, nodeSize = 4096;
+function makeNode() {
+  if (node) { node.onaudioprocess = null; node.disconnect(); }
+  node = ctx.createScriptProcessor(nodeSize, 0, 1);
+  node.onaudioprocess = e => {
+    const out = e.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
+    const t0 = e.playbackTime || ctx.currentTime + n / sr;
+    if (busy) { out.fill(0); return; }
+    let i = 0;
+    try {
+      while (i < n) {
+        if (toNext <= 0) {
+          if (mode === "jam") { player.jamStep(); queue.push({ t: t0 + i / sr, s: player.jamSnapshot() }); }
+          else { player.step(); queue.push({ t: t0 + i / sr, s: player.snapshot() }); }
+          // the next call: a player on the CIA timer may set its own interval every call
+          toNext += sr * (mode !== "jam" && player.nextCycles || player.frameCycles) / player.chip.clock;
+        }
+        const m = Math.min(n - i, Math.max(1, Math.ceil(toNext)));
+        player.chip.render(out, i, m); i += m; toNext -= m;
+      }
+    } catch (err) { out.fill(0, i); $("err").textContent = err.message; }
+    if (queue.length > 400) queue.splice(0, queue.length - 400);
+    scopeQ.push({ t: t0, d: out.slice() }); if (scopeQ.length > 12) scopeQ.shift();
+  };
+  node.connect(ctx.destination);
+}
+function ensureAudio() {
+  if (ctx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC(); player.chip.setRate(ctx.sampleRate); makeNode();
+}
+// where a song's music starts: the first call whose row on screen holds a note (Synth Sample's songs open with
+// a second of setup); a part with no patterns starts at its start. Found once per part.
+const firsts = new WeakMap();
+function firstNote(k) {
+  const p = parts[k], known = firsts.get(player) || firsts.set(player, []).get(player);
+  if (known[k] !== undefined) return known[k];
+  let at = p.start;
+  if (p.voices.length) {
+    player.seek(p.start);
+    const limit = 30 * player.chip.clock / player.frameCycles;
+    for (let n = 0; n < limit; n++) {
+      const s = player.snapshot();
+      if (s.part !== k) break;
+      if (s.voices.some(v => v.row >= 0 && player.pattern(v.ptr)?.rows[v.row]?.kind === "note")) { at = s.frame; break; }
+      player.step();
+    }
+  }
+  return known[k] = at;
+}
+function seek(frame) {
+  player.seek(frame); queue = []; toNext = 0;
+  cur = player.snapshot(); draw(cur);
+  if (ctx) queue.push({ t: ctx.currentTime, s: cur });
+}
+function setIcon() {
+  $("icon").innerHTML = playing ? `<rect x="4" y="3" width="4" height="14" fill="currentColor"/><rect x="12" y="3" width="4" height="14" fill="currentColor"/>` : `<path d="M5 3l12 7-12 7z" fill="currentColor"/>`;
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+async function toggle() {
+  try {
+    ensureAudio();
+    // the new state counts at once: a Space pressed before the audio has caught up (say while a tune is read) toggles it back
+    if (playing) { playing = false; setIcon(); releaseAll(); await ctx.suspend(); }
+    else {
+      if (stepped) { stepped = false; makeNode(); } // play from the row on screen, not the audio made before the pause
+      playing = true; setIcon(); await ctx.resume();
+    }
+  } catch (e) { $("err").textContent = "Audio could not start: " + e.message; playing = false; }
+  setIcon(); if (cur) drawFoot(cur);
+}
+
+// ---- stepping row by row while paused
+// A row is what the screen shows as the playhead: every voice's pattern and row (or the shared time row).
+// Going down steps the player on from where it is; going up replays the part once and remembers where its rows start.
+let stepped = false, pend = 0, starts = null;
+const rowKey = s => player.kind === "feil" && feilView !== "events"
+  ? s.part + "|" + timeRowOf(s) : s.part + "|" + s.voices.map(v => v.ptr + ":" + v.row).join(",");
+const startsFor = k => starts && starts.player === player && starts.k === k && starts.view === feilView ? starts : null;
+// the frames where part k's rows start, known up to frame `to` (replays the part from its start when not known yet)
+function rowStarts(k, to) {
+  const c = startsFor(k); if (c && c.upTo >= to) return c.list;
+  const from = parts[k].start, list = [from];
+  player.seek(from);
+  let key = rowKey(player.snapshot());
+  for (let n = 0; player.frame < to && n < 400000; n++) {
+    player.step(); const s = player.snapshot(), r = rowKey(s);
+    if (s.part !== k || s.frame < from) break; // the part ended or the song wrapped
+    if (r !== key) { key = r; list.push(s.frame); }
+  }
+  starts = { player, k, view: feilView, list, upTo: player.frame };
+  return list;
+}
+// the chip as the player left it, without the envelopes of the replay
+function settle() {
+  const regs = player.chip.reg.slice(); player.chip.reset();
+  for (let r = 0; r < 25; r++) player.chip.write(r, regs[r]);
+  queue = []; toNext = 0; cur = player.snapshot(); draw(cur);
+  if (ctx) queue.push({ t: ctx.currentTime, s: cur });
+}
+function stepRows(n) {
+  stepped = true;
+  const f0 = cur.frame, k = cur.part;
+  if (n > 0) {
+    if (player.frame !== f0 || player.part() !== k) player.seek(f0); // after a pause the player has run ahead of the screen
+    let key = rowKey(player.snapshot());
+    for (let i = 0; n > 0 && i < 50000; i++) {
+      player.step(); const s = player.snapshot(), r = rowKey(s);
+      if (r === key) continue;
+      key = r; n--;
+      const c = startsFor(s.part); if (c && c.upTo >= f0 && s.frame > c.upTo) { c.list.push(s.frame); c.upTo = s.frame; }
+    }
+    return settle();
+  }
+  let list = rowStarts(k, f0), at = list.length - 1;
+  while (at > 0 && list[at] > f0) at--;
+  let i = at + n; // n < 0: rows up from the one on screen
+  if (i < 0 && k > 0) { const p = parts[k - 1]; list = rowStarts(k - 1, p.start + p.frames); i = Math.max(0, list.length + i); }
+  player.seek(list[Math.max(0, i)]);
+  settle();
+}
+$("play").addEventListener("click", toggle);
+
+let songFrame = 0;
+function setMode(m) {
+  if (m === mode) return;
+  releaseAll();
+  mode = m;
+  setPeek(-1); $("peekTog").hidden = m === "jam"; // the keyboard on hover belongs to the song view
+  updateFeilControls();
+  document.querySelector("main").classList.toggle("jm", m === "jam");
+  $("tracker").hidden = m !== "song"; $("timeline").hidden = m !== "song"; $("jam").hidden = m !== "jam";
+  $("mSong").classList.toggle("on", m === "song"); $("mSong").setAttribute("aria-pressed", m === "song");
+  $("mJam").classList.toggle("on", m === "jam"); $("mJam").setAttribute("aria-pressed", m === "jam");
+  nodeSize = m === "jam" ? 1024 : 4096; if (ctx) makeNode();
+  applySolo();
+  if (m === "jam") {
+    songFrame = cur && !cur.jam ? cur.frame : songFrame;
+    const k = cur && !cur.jam && parts[cur.part].voices.length ? cur.part : parts.findIndex(p => p.voices.length);
+    jamPart(k);
+  } else { lastPart = -1; drawn = []; seek(songFrame); }
+}
+$("mSong").addEventListener("click", () => setMode("song"));
+// another tune starts from its beginning, in the mode that is showing
+// ---- reading a tune: the page fades under a spinning record while it is read. A tune with no reader is
+// read a subtune at a time, and the page gets the screen back between them. Built-in tunes come compiled
+// and skip all this
+let busy = false;
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+async function readTune(i) {
+  const t = TUNES[i], el = $("busy");
+  const compiled = openCompiled(t, ctx ? ctx.sampleRate : 48000);
+  if (compiled) { players[i] = compiled; return; }
+  busy = true; $("tunes").disabled = true; releaseAll();
+  $("busyWhat").textContent = t.title; el.hidden = false;
+  await nextFrame(); el.classList.add("on"); await nextFrame(); // on screen before the work starts
+  try {
+    const bytes = bytesOf(t), sr = ctx ? ctx.sampleRate : 48000;
+    let reader = null;
+    try { reader = readerFor(bytes, sr); } catch (e) { reader = null; } // a variant the reader misreads
+    if (!reader) {
+      if (typeof RebuiltPlayer === "undefined") throw new Error("no reader knows this player");
+      reader = new RebuiltPlayer(bytes, sr, true);
+      let shown = performance.now();
+      for (const at of reader.reading()) {
+        if (performance.now() - shown < 50) continue; // short songs go on without waiting for a frame
+        if (at.songs > 1) $("busyWhat").textContent = `${t.title} · song ${Math.min(at.done + 1, at.songs)} of ${at.songs}`;
+        await nextFrame(); shown = performance.now();
+      }
+    }
+    players[i] = reader;
+  } catch (e) { $("err").textContent = "Could not load " + t.title + ": " + e.message; throw e; }
+  finally { busy = false; $("tunes").disabled = false; el.classList.remove("on", "first"); setTimeout(() => { if (!busy) el.hidden = true; }, 200); }
+}
+// a tune read before switches at once; a new one is read first
+function switchTune(i) {
+  if (i === ti || busy) return Promise.resolve();
+  if (!players[i]) return readTune(i).then(() => switchTune(i));
+  releaseAll(); loadTune(i); queue = []; toNext = 0; setup = null;
+  if (mode === "jam") jamPart(parts.findIndex(p => p.voices.length)); else seek(firstNote(0));
+  return Promise.resolve();
+}
+// a built-in tune's bytes, decoded once, so opening the same file again finds it
+const bytesOf = t => t.bytes || (t.decoded ||= Uint8Array.from(atob(t.b64), c => c.charCodeAt(0)));
+async function openFiles(files) {
+  if (busy) return;
+  const added = [];
+  for (const f of files) {
+    try {
+      const entry = entryFor(new Uint8Array(await f.arrayBuffer()), f.name);
+      const same = TUNES.findIndex(t => { const b = bytesOf(t); return b.length === entry.bytes.length && b.every((x, k) => x === entry.bytes[k]); });
+      if (same >= 0) { added.push(same); continue; }
+      TUNES.push(entry); added.push(TUNES.length - 1);
+    } catch (e) { $("err").textContent = `${f.name} is not a SID file (${e.message})`; }
+  }
+  if (!added.length) return;
+  const i = added[added.length - 1];
+  renderTunes(); $("err").textContent = "";
+  try { await switchTune(i); keepOpened(); }
+  catch (e) {
+    $("err").textContent = `Could not play ${TUNES[i].title}: ${e.message}`;
+    TUNES.splice(i, 1); players.splice(i, 1); if (ti >= i) ti = Math.min(ti, TUNES.length - 1);
+    renderTunes(); keepOpened();
+  }
+}
+$("introShow").addEventListener("change", e => { try { localStorage.setItem(INTRO, e.target.checked ? "show" : "hide"); } catch (err) {} });
+$("introGo").addEventListener("click", () => $("intro").close());
+$("intro").addEventListener("close", () => document.activeElement?.blur()); // Space goes back to playing
+$("intro").addEventListener("click", e => { if (e.target === $("intro")) $("intro").close(); }); // a click on the dimmed page
+$("aboutBtn").addEventListener("click", () => showIntro(false));
+$("openFile").addEventListener("change", e => { openFiles([...e.target.files]); e.target.value = ""; });
+let dragDepth = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+addEventListener("dragenter", e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; $("drop").hidden = false; });
+addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener("dragleave", e => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; $("drop").hidden = true; } });
+addEventListener("drop", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; $("drop").hidden = true;
+  openFiles([...e.dataTransfer.files]);
+});
+// a tune chosen from the list; focus leaves the list so Space and the arrows go back to the player
+$("tunes").addEventListener("change", e => {
+  const i = +e.target.value; e.target.blur();
+  switchTune(i).catch(() => { $("tunes").value = String(ti); });
+});
+$("mJam").addEventListener("click", () => setMode("jam"));
+
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || $("intro").open) return; // the introduction has the keys while it is open
+  if (busy) { e.preventDefault(); return; }
+  const typing = e.target.matches && e.target.matches("input[type=text], input:not([type]), textarea");
+  if (e.key === " ") { if (typing) return; e.preventDefault(); if (!e.repeat) toggle(); return; }
+  if (mode === "jam") {
+    if (e.code in KEYS) { e.preventDefault(); if (!e.repeat) press(e.code, KEYS[e.code]); return; }
+    if (e.code === "Minus") return setOct(-1);
+    if (e.code === "Equal") return setOct(1);
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const i = usage.findIndex(u => u.ins === jIns), n = usage.length;
+      pickIns(usage[(i + (e.key === "ArrowRight" ? 1 : n - 1)) % n].ins);
+    }
+    return;
+  }
+  if (e.key === "1" || e.key === "2" || e.key === "3") { setSolo(+e.key - 1); return; }
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !playing && cur && !cur.jam) {
+    // a held key repeats faster than a long part replays: add the steps up and take them at the next frame
+    e.preventDefault(); if (!pend) requestAnimationFrame(() => { const n = pend; pend = 0; if (n && !playing) stepRows(n); });
+    pend += e.key === "ArrowDown" ? 1 : -1; return;
+  }
+  const k = cur ? cur.part : 0;
+  if (e.key === "ArrowRight") seek(firstNote((k + 1) % parts.length));
+  if (e.key === "ArrowLeft") seek(firstNote((k + parts.length - 1) % parts.length));
+});
+addEventListener("keyup", e => {
+  if (e.key === " " && !(e.target.matches && e.target.matches("input[type=text], input:not([type]), textarea"))) e.preventDefault();
+  if (mode === "jam" && e.code in KEYS) release(e.code);
+});
+
+function loop() {
+  const now = ctx ? ctx.currentTime - (ctx.outputLatency || 0) : 0;
+  if (ctx && queue.length) {
+    while (queue.length > 1 && queue[1].t <= now) record(queue.shift().s);
+    if (queue[0].t <= now && queue[0].s !== cur) { cur = queue[0].s; record(cur); draw(cur); }
+  }
+  if (mode === "jam") { drawScope(now); drawTrace(); if (liveDirty) { liveDirty = false; drawSetup(); markSteps(); } }
+  requestAnimationFrame(loop);
+}
+loadTune(0);
+cur = player.snapshot();
+ro.observe($("grid0"));
+draw(cur);
+seek(firstNote(0));
+requestAnimationFrame(loop);
+startDefault();
+showIntro(true);
+// the introduction: every time the page opens unless its box was unticked, and from ? in the header
+function showIntro(atLoad) {
+  let show = true;
+  try { show = localStorage.getItem(INTRO) !== "hide"; } catch (e) {}
+  if (atLoad && !show) return;
+  $("introShow").checked = show; $("intro").showModal(); $("introGo").focus();
+}
+// the first tune on screen: The Last Ninja at its sixth song (null stays on the first tune, for the tests)
+async function startDefault(title = "The Last Ninja", song = 6) {
+  const i = TUNES.findIndex(t => t.title === title);
+  try { if (i >= 0) { await switchTune(i); seek(firstNote(Math.min(song - 1, parts.length - 1))); } }
+  finally { const el = $("busy"); if (!busy && el.classList.contains("first")) { el.classList.remove("on", "first"); el.hidden = true; } }
+}
+}
+</script>

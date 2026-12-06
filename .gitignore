@@ -1,0 +1,6 @@
+# compile.js cache and build output
+build/
+dist/
+
+node_modules/
+.DS_Store
