@@ -502,7 +502,9 @@ $("tracker").innerHTML = [0, 1, 2].map(j => `
   </section>`).join("") + `<div class="fxnote" id="fxnote" hidden></div>`;
 $("tracker").addEventListener("click", e => { const b = e.target.closest(".solo"); if (b) setSolo(+b.dataset.j); });
 
-let N = 21, drawn = [], lastPart = -1;
+// ordAt: the order list entry marked in each voice. It is valid only while drawn[j] is set: each reset of
+// drawn makes drawVoice build the order list again, and set ordAt again.
+let N = 21, drawn = [], lastPart = -1, ordAt = [];
 let timeGrid = null, drawnTimeRow = null;
 const ro = new ResizeObserver(() => {
   const h = $("grid0").clientHeight; if (!h) return;
@@ -584,6 +586,7 @@ function neighbours(list, oi) {
 function drawVoice(k, j, v) {
   const key = [k, v.ptr, v.row, N, v.ordPos].join(",");
   if (drawn[j] === key) return;
+  const fresh = drawn[j] === undefined; // the first row after a new part, tune, view or size
   drawn[j] = key;
   const list = parts[k].voices[j].list, num = player.patternNumber(k, j, v.ptr);
   let oi = Math.min(v.ordPos, list.length - 1);
@@ -602,8 +605,16 @@ function drawVoice(k, j, v) {
   $("grid" + j).innerHTML = h;
   $("pat" + j).textContent = num >= 0 ? player.blockName + " " + hex(num) : "";
   $("tr" + j).textContent = v.trans ? "+" + v.trans : "";
+  // The order list changes only when a new pattern starts. Do not build it again on each row: the
+  // scroll reads offsetLeft, which makes the browser lay out the page again.
   const ord = $("ord" + j);
-  ord.innerHTML = list.map((b, i) => player.isTranspose(b) ? `<i class="t">+${b & 0x7F}</i>` : `<i class="${i === oi ? "cur" : ""}">${hex(b)}</i>`).join("");
+  if (fresh) {
+    ord.innerHTML = list.map((b, i) => player.isTranspose(b) ? `<i class="t">+${b & 0x7F}</i>` : `<i class="${i === oi ? "cur" : ""}">${hex(b)}</i>`).join("");
+  } else if (ordAt[j] !== oi) {
+    ord.children[ordAt[j]]?.classList.remove("cur");
+    if (!player.isTranspose(list[oi])) ord.children[oi]?.classList.add("cur");
+  } else return;
+  ordAt[j] = oi;
   const el = ord.children[oi];
   if (el) ord.scrollLeft = el.offsetLeft - ord.clientWidth / 3;
 }
