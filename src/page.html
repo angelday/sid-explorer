@@ -1004,7 +1004,8 @@ new ResizeObserver(() => drawSetup()).observe($("sTl"));
 
 function drawJam(s) {
   const v = s.sid[jv];
-  if (!(v.ad === 0x0F && v.sr === 0x00)) adsr = [v.ad, v.sr]; // skip the hard-restart values
+  // skip the hard-restart values: Dane's 0F/00, and 00/00 with the gate off (Hubbard's player in instrument mode)
+  if (!(v.ad === 0x0F && v.sr === 0x00) && !(v.ad === 0 && v.sr === 0 && !(v.ctrl & 1))) adsr = [v.ad, v.sr];
   $("time").textContent = player.partName + " " + (s.part + 1);
   $("partinfo").textContent = `Instrument ${hex(jIns)} on voice ${jv + 1}`;
   // every value keeps its width (the font is monospaced), so nothing after it moves as it changes
