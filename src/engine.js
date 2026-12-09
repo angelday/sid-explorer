@@ -744,10 +744,24 @@ class HubbardPlayer extends Tune {
       m[h.trkLo + i] = trk & 0xFF; m[h.trkHi + i] = trk >> 8;
       m[h.trkPos + i] = 0; m[h.patPos + i] = 0; m[h.len + i] = 0x40;
     });
-    this.jam = { k, queue: [], on: [false, false, false], busy: 0, bypass: false, cur: null };
+    // hr: the calls since the last hard restart of each voice, or -1 while the voice has its instrument's envelope
+    this.jam = { k, queue: [], on: [false, false, false], busy: 0, bypass: false, cur: null, hr: [-1, -1, -1] };
   }
+  // The songs end a note with a hard restart: the player closes the gate and writes 0 to attack/decay and
+  // sustain/release (Commando $517C-$5198). The SID can hold back an attack until its rate counter wraps
+  // (the ADSR delay, up to 0x8000 cycles). With release 0, the counter stays low, so the next attack starts
+  // at once. A drum opens the gate for one call only: without a hard restart, the attack can come too late.
+  // The songs know when the next note comes. A key does not, so the hard restart starts when the release of
+  // the last note ends. A drum key pressed before that gets its hard restart in the last call of the rest
+  // that a held key plays first, or waits 1 call (2 on a fast player) for it: its gate opens in the call
+  // after the note starts, and the counter wraps before the gate closes. Other instruments get no hard
+  // restart before a note. Their gate stays open, so they sound after the ADSR delay, and the last note
+  // goes on sounding until the new one starts.
+  hardRestart(j) { this.chip.write(j * 7 + 5, 0); this.chip.write(j * 7 + 6, 0); this.jam.hr[j] = 0; }
+  isDrum(a) { return a.on && this.pristine[this.rip.h.insBase + a.bytes[1] * 8 + 7] & 1; }
   // instrument follows, no release, the longest note; a new key that is not legato first rests for a
-  // row, the way the songs release a note in its last tick before the next one
+  // row, the way the songs release a note in its last tick before the next one. A drum is never legato:
+  // it closes its own gate after one call, so each key opens the gate again.
   jamNoteOn(j, note, ins, legato) { this.jamPush({ j, on: true, legato, bytes: [0xBF, ins, note, 0xFF] }); }
   jamNoteOff(j) { this.jamPush({ j, on: false, bytes: [0x40, 0xFF] }); }
   jamStep() {
@@ -755,17 +769,26 @@ class HubbardPlayer extends Tune {
     for (let i = 0; i < 3; i++) {
       const left = m[h.len + i];
       if (!J.on[i]) m[h.len + i] = 0x40; else if (left < 2 || left > 0x7F) m[h.len + i] = 16;
+      if (J.hr[i] >= 0) J.hr[i]++;
+      else if (!J.on[i] && this.chip.v[i].env === 0) this.hardRestart(i); // the release has ended
     }
     if (!J.busy && J.queue.length) {
-      const a = J.queue[0]; let bytes;
-      if (a.on && !a.legato && J.on[a.j]) { bytes = [0x40, 0xFF]; J.on[a.j] = false; } // the rest; the note waits a row
-      else { J.queue.shift(); J.cur = a; bytes = a.bytes; J.on[a.j] = a.on; }
-      m.set(bytes, 0x300 + a.j * 16);
-      m[h.trkPos + a.j] = 0; m[h.patPos + a.j] = 0; m[h.len + a.j] = 0;
-      m[h.cnt] = 0; // tick in this frame
-      J.busy = m[h.rs] + 1;
+      const a = J.queue[0], drum = this.isDrum(a);
+      let bytes = null;
+      if (a.on && J.on[a.j] && (!a.legato || drum)) { bytes = [0x40, 0xFF]; J.on[a.j] = false; } // the rest; the note waits a row
+      else if (drum && !J.on[a.j] && J.hr[a.j] < Math.ceil(0x8000 / this.frameCycles) - 1) { if (J.hr[a.j] < 0) this.hardRestart(a.j); } // the drum waits
+      else { J.queue.shift(); J.cur = a; bytes = a.bytes; J.on[a.j] = a.on; if (a.on) J.hr[a.j] = -1; }
+      if (bytes) {
+        m.set(bytes, 0x300 + a.j * 16);
+        m[h.trkPos + a.j] = 0; m[h.patPos + a.j] = 0; m[h.len + a.j] = 0;
+        m[h.cnt] = 0; // tick in this frame
+        J.busy = m[h.rs] + 1;
+      }
     }
     this.cpu.call(this.sid.play);
+    // the last call of a row before a drum: after the player, which writes the instrument's envelope for a rest
+    const next = J.queue[0];
+    if (J.busy === 1 && next && !J.on[next.j] && J.hr[next.j] < 0 && this.isDrum(next)) this.hardRestart(next.j);
     if (J.busy) J.busy--;
     this.frame++;
   }
