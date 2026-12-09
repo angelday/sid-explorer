@@ -748,6 +748,8 @@ function jamPart(k) {
   const best = usage.slice().sort((a, b) => sum(b.uses) - sum(a.uses))[0];
   pickIns(best.ins);
   cur = player.jamSnapshot(); draw(cur);
+  // a new node starts in step with the audio clock, as in seek(); after the work above, which can block the main thread
+  if (ctx) makeNode();
 }
 $("jParts").addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b && !b.disabled) jamPart(+b.dataset.k); });
 $("jIns").addEventListener("click", e => { const b = e.target.closest("[data-i]"); if (b) pickIns(+b.dataset.i); });
@@ -1112,8 +1114,10 @@ function drawTrace() {
 
 // ---- audio
 let ctx = null, node = null, queue = [], toNext = 0, playing = false, nodeSize = 4096;
+// A new node starts a new stream of audio, so the oscilloscope drops the samples of the old one.
 function makeNode() {
   if (node) { node.onaudioprocess = null; node.disconnect(); }
+  scopeQ.length = 0;
   node = ctx.createScriptProcessor(nodeSize, 0, 1);
   node.onaudioprocess = e => {
     const out = e.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
@@ -1163,6 +1167,10 @@ function firstNote(k) {
 }
 function seek(frame) {
   player.seek(frame); queue = []; toNext = 0;
+  // A new node starts in step with the audio clock. In Firefox, the time stamps of the old node run
+  // further ahead of the clock each time the main thread is blocked, and the rows wait until the clock
+  // reaches them. The new node also drops the audio of the old song that the old node still holds.
+  if (ctx) makeNode();
   cur = player.snapshot(); draw(cur);
   if (ctx) queue.push({ t: ctx.currentTime, s: cur });
 }
@@ -1245,7 +1253,7 @@ function setMode(m) {
   $("tracker").hidden = m !== "song"; $("timeline").hidden = m !== "song"; $("jam").hidden = m !== "jam";
   $("mSong").classList.toggle("on", m === "song"); $("mSong").setAttribute("aria-pressed", m === "song");
   $("mJam").classList.toggle("on", m === "jam"); $("mJam").setAttribute("aria-pressed", m === "jam");
-  nodeSize = m === "jam" ? 1024 : 4096; if (ctx) makeNode();
+  nodeSize = m === "jam" ? 1024 : 4096; // jamPart() and seek() below make the new node
   applySolo();
   if (m === "jam") {
     songFrame = cur && !cur.jam ? cur.frame : songFrame;
