@@ -1,6 +1,6 @@
 {
   "name": "sid-explorer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Classic C64 tunes laid out like a music tracker, played on an emulated 6502 and SID chip in the browser",
   "license": "MIT",

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 (2026-12-09)
+
+- Fix silent or quiet drum hits when playing Commando instruments. [#1](https://github.com/angelday/sid-explorer/pull/1)
+- Resync the tracker and oscilloscope after song and tune changes in Firefox. [#2](https://github.com/angelday/sid-explorer/pull/2)
+- Keep tracker order lists in place between pattern changes so playback redraws less and manual scrolling holds. [#3](https://github.com/angelday/sid-explorer/pull/3)
+
 ## 1.0.0 (2026-12-06)
 
 The first public release.
