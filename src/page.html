@@ -737,6 +737,8 @@ function jamPart(k) {
   const best = usage.slice().sort((a, b) => sum(b.uses) - sum(a.uses))[0];
   pickIns(best.ins);
   cur = player.jamSnapshot(); draw(cur);
+  // a new node starts in step with the audio clock, as in seek(); after the work above, which can block the main thread
+  if (ctx) makeNode();
 }
 $("jParts").addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b && !b.disabled) jamPart(+b.dataset.k); });
 $("jIns").addEventListener("click", e => { const b = e.target.closest("[data-i]"); if (b) pickIns(+b.dataset.i); });
@@ -1239,7 +1241,7 @@ function setMode(m) {
   $("tracker").hidden = m !== "song"; $("timeline").hidden = m !== "song"; $("jam").hidden = m !== "jam";
   $("mSong").classList.toggle("on", m === "song"); $("mSong").setAttribute("aria-pressed", m === "song");
   $("mJam").classList.toggle("on", m === "jam"); $("mJam").setAttribute("aria-pressed", m === "jam");
-  nodeSize = m === "jam" ? 1024 : 4096; if (ctx) makeNode();
+  nodeSize = m === "jam" ? 1024 : 4096; // jamPart() and seek() below make the new node
   applySolo();
   if (m === "jam") {
     songFrame = cur && !cur.jam ? cur.frame : songFrame;
