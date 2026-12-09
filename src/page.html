@@ -1100,8 +1100,10 @@ function drawTrace() {
 
 // ---- audio
 let ctx = null, node = null, queue = [], toNext = 0, playing = false, nodeSize = 4096;
+// A new node starts a new stream of audio, so the oscilloscope drops the samples of the old one.
 function makeNode() {
   if (node) { node.onaudioprocess = null; node.disconnect(); }
+  scopeQ.length = 0;
   node = ctx.createScriptProcessor(nodeSize, 0, 1);
   node.onaudioprocess = e => {
     const out = e.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
