@@ -1153,6 +1153,10 @@ function firstNote(k) {
 }
 function seek(frame) {
   player.seek(frame); queue = []; toNext = 0;
+  // A new node starts in step with the audio clock. In Firefox, the time stamps of the old node run
+  // further ahead of the clock each time the main thread is blocked, and the rows wait until the clock
+  // reaches them. The new node also drops the audio of the old song that the old node still holds.
+  if (ctx) makeNode();
   cur = player.snapshot(); draw(cur);
   if (ctx) queue.push({ t: ctx.currentTime, s: cur });
 }
