@@ -25,7 +25,7 @@ function open(tune = { bytes, rip: null }) {
   worker.on("message", m => { got.push(m); waiting.splice(0).forEach(f => f()); });
   worker.on("error", e => { throw e; });
   const next = async (ms = 60000) => { // the next message, or null after ms
-    if (!got.length) await new Promise(r => { waiting.push(r); setTimeout(r, ms); });
+    if (!got.length) await new Promise(r => { const timer = setTimeout(r, ms); waiting.push(() => { clearTimeout(timer); r(); }); });
     return got.shift() || null;
   };
   worker.postMessage({ bytes: tune.bytes, sr: 48000, rip: tune.rip });
@@ -110,6 +110,24 @@ test("a song that does not exist is reported, and the worker goes on", async () 
   assert.match((await w.next()).failed, /no song -1/);
   w.post({ scan: 0 });
   assert.equal((await w.next()).part, 0, "a real song still works");
+  w.worker.terminate();
+});
+
+test("a worker paused in the middle of a song goes on from there when it is let go", async () => {
+  const w = open();
+  w.post({ paused: false }); w.post({ scan: 0 }); // the first song of Commando is long
+  await new Promise(r => setTimeout(r, 150)); w.post({ paused: true });
+  await new Promise(r => setTimeout(r, 300)); // the pause arrives between two slices of work
+  assert.equal(await w.next(1500), null, "paused: nothing is sent");
+  w.post({ paused: false });
+  const m = await w.next();
+  assert.equal(m.part, 0, "the song is finished");
+  assert.ok(m.states.length > 1);
+  const t = openTune(Buffer.from(bytes), 48000), p = t.rip.parts[0], target = p.start + Math.floor(p.frames * 0.5);
+  t.seek(p.start); t.runSilent(target); const exact = JSON.stringify({ ...t.capture(), mem: 0, chip: null });
+  t.saved = new SavedStates(t.rip.parts.length, 48000); t.saved.give(0, m.states);
+  t.seekWarm(target);
+  assert.equal(JSON.stringify({ ...t.capture(), mem: 0, chip: null }), exact, "its states are good");
   w.worker.terminate();
 });
 

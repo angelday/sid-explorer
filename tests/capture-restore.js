@@ -17,6 +17,7 @@ function run(t, frame) {
 }
 
 for (const [name, open] of [["Commando.sid", b => openTune(b, 48000)], ["Tour_De_Force.sid", b => openTune(b, 48000)],
+  ["Synth_Sample.sid", b => openTune(b, 48000)], // Feil's player
   ["Galway_Martin-Wizball.sid", b => new RebuiltPlayer(b, 48000)]]) { // Wizball sets its own timer; it is rebuilt from the chip
   test(`a run from a restored state matches the run that was captured: ${name}`, () => {
     const t = open(bytes(name)), p = t.rip.parts[t.rip.parts.length - 1], mid = p.start + 120, end = p.start + 260;

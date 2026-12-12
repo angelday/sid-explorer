@@ -134,30 +134,68 @@ test("saved states: full and changed ones, their size, and giving a part to anot
   for (const k of [null, "", false, 0.5, undefined, NaN, "1"]) assert.equal(other.has(k), false, `has(${String(k)})`);
 });
 
+// a jump with a damaged saved state: the state is not used, the part is let go, and a lead-in does the jump
+function damagedJump(t, k, target, hurt, what) {
+  const p = t.rip.parts[k], plain = () => JSON.stringify({ ...t.capture(), mem: 0, chip: null });
+  t.saved = null; t.seek(p.start); t.runSilent(target); const exact = [plain(), chipTrace(t.chip)];
+  t.saved = null; for (const _ of t.scanPart(k, 2)); // a state every 2 s
+  hurt(t.saved.states(k));
+  const warn = console.warn; let warned = 0; console.warn = () => { warned++; };
+  let lead; try { lead = t.seekWarm(target, 2, Infinity); } finally { console.warn = warn; }
+  assert.equal(warned, 1, `${what}: a warning`);
+  assert.equal(t.saved.isDone(k), false, `${what}: the part is let go`);
+  assert.ok(lead > 0 && t.frame === target, `${what}: a jump from a lead-in`);
+  assert.equal(plain(), exact[0], `${what}: the player is where a full run puts it`);
+  assert.ok(sameChip(exact[1], chipTrace(t.chip)), `${what}: and the chip sounds the same`);
+}
+
 test("a saved state that cannot be trusted is not used, and the jump runs from a lead-in", () => {
-  const t = open("Commando.sid"), k = 2, p = t.rip.parts[k], target = p.start + 60; // before the second state: the first one, a full one, is the closest
-  t.seek(p.start); t.runSilent(target); const exact = [JSON.stringify({ ...t.capture(), mem: 0, chip: null }), chipTrace(t.chip)];
-  const player = () => JSON.stringify({ ...t.capture(), mem: 0, chip: null });
-  const damage = {
-    "memory of the wrong size": x => { x.mem = new Uint8Array(100); },
-    "a frame from another part": x => { x.frame = t.rip.parts[0].start + 5; },
-    "no cpu": x => { x.cpu = null; },
-    "a chip without voices": x => { x.chip = {}; },
-    "another part": x => { x.k = k + 1; },
-  };
-  for (const [what, hurt] of Object.entries(damage)) {
-    t.saved = null; for (const _ of t.scanPart(k, 2)); // a state every 2 s
-    const states = t.saved.states(k), at = t.saved.nearest(k, target);
-    assert.ok(at >= 0 && states[at].mem, "a full state to damage");
-    hurt(states[at]);
-    const warn = console.warn; let warned = 0; console.warn = () => { warned++; };
-    let lead; try { lead = t.seekWarm(target, 2, Infinity); } finally { console.warn = warn; }
-    assert.equal(warned, 1, `${what}: a warning`);
-    assert.equal(t.saved.isDone(k), false, `${what}: the part is let go`);
-    assert.ok(lead > 0 && t.frame === target, `${what}: a jump from a lead-in`);
-    assert.equal(player(), exact[0], `${what}: the player is where a full run puts it`);
-    assert.ok(sameChip(exact[1], chipTrace(t.chip)), `${what}: and the chip sounds the same`);
+  const t = open("Commando.sid"), k = 2, p = t.rip.parts[k];
+  const full = p.start + 60, delta = p.start + 120; // before the second state: the first one is the closest, a full one. Then the second, a change
+  const at = (states, target) => states.findLast(x => x.frame <= target);
+  const cases = [
+    ["memory of the wrong size", full, st => { at(st, full).mem = new Uint8Array(100); }],
+    ["a frame from another part", full, st => { at(st, full).frame = t.rip.parts[0].start + 5; }],
+    ["no cpu", full, st => { at(st, full).cpu = null; }],
+    ["a chip without voices", full, st => { at(st, full).chip = {}; }],
+    ["a chip that only looks like it has voices", full, st => { at(st, full).chip.v = { length: 3 }; }],
+    ["another part", full, st => { at(st, full).k = k + 1; }],
+    ["no part number on a player that has one", full, st => { at(st, full).k = undefined; }],
+    ["time left over that is not a number", full, st => { at(st, full).left = Infinity; }],
+    ["the part of a sample that is not a number", full, st => { at(st, full).chip.frac = NaN; }],
+    ["a hole in the list", full, st => { st.splice(1, 0, null); }],
+    ["changes that do not fit", delta, st => { const d = at(st, delta).delta; d.to = d.to.slice(0, Math.max(0, d.to.length - 1)); }],
+    ["no changes in a state that has no memory", delta, st => { at(st, delta).delta = undefined; }],
+    ["no full state to start from", delta, st => { st[0].mem = null; }],
+  ];
+  for (const [what, target, hurt] of cases) {
+    damagedJump(t, k, target, hurt, what);
   }
+});
+
+test("a damaged saved state of a rebuilt tune is not used either", () => {
+  const t = new RebuiltPlayer(fs.readFileSync(here("tunes/Galway_Martin-Wizball.sid")), 48000), k = 0, p = t.rip.parts[k], target = p.start + 30;
+  const first = st => st[0];
+  for (const [what, hurt] of [
+    ["no timer state", st => { first(st).rb = undefined; }],
+    ["no call routine", st => { first(st).rb.playAt = null; }],
+    ["a call rate of zero", st => { first(st).rb.frameCycles = 0; }],
+    ["a table that is not a list", st => { first(st).rb.stop = null; }],
+    ["an address that is not one", st => { first(st).rb.stop = [70000]; }],
+    ["flags of the wrong size", st => { first(st).rb.flags = [0]; }],
+  ]) damagedJump(t, k, target, hurt, what);
+});
+
+test("a scan after the sample rate changed makes states for the new rate", () => {
+  const t = open("Commando.sid");
+  for (const _ of t.scanPart(2, 2));
+  assert.equal(t.saved.rate, 48000);
+  t.chip.setRate(44100);
+  for (const _ of t.scanPart(1, 20));
+  assert.equal(t.saved.rate, 44100, "a new set, for the new rate");
+  assert.ok(!t.saved.isDone(2), "the states of the old rate are gone");
+  const p = t.rip.parts[1];
+  assert.ok(t.savedState(1, p.start + 600), "and the new ones are used");
 });
 
 test("saved states of another sample rate or another tune are not used, and are kept", () => {

@@ -506,7 +506,10 @@ class SavedStates {
     this.lists[k].states = []; this.lists[k].done = false; // the part is with the other side now
     return { states, buffers };
   }
-  give(k, states) { this.lists[k] = { states, done: true, prev: null }; }
+  give(k, states) {
+    if (!Array.isArray(states) || !states.every(x => x && typeof x === "object" && Number.isFinite(x.frame) && (x.mem || x.delta))) throw new Error("saved states that are not states");
+    this.lists[k] = { states, done: true, prev: null };
+  }
   // the closest state of a finished part at or before the frame: its index, or -1
   nearest(k, frame) {
     const list = this.lists[k]; let at = -1;
@@ -519,10 +522,14 @@ class SavedStates {
     if (x.mem) return x;
     let j = i; while (!states[j].mem) j--;
     const mem = states[j].mem.slice();
-    for (let q = j + 1; q <= i; q++) { const d = states[q].delta; for (let t = 0; t < d.at.length; t++) mem[d.at[t]] = d.to[t]; }
+    for (let q = j + 1; q <= i; q++) {
+      const d = states[q].delta;
+      if (!d || d.at.length !== d.to.length) throw new Error("changes that do not fit");
+      for (let t = 0; t < d.at.length; t++) mem[d.at[t]] = d.to[t];
+    }
     return { ...x, mem };
   }
-  bytes() { return this.lists.reduce((n, l) => n + l.states.reduce((m, x) => m + (x.mem ? x.mem.length : x.delta.at.length * 3) + 2000, 0), 0); }
+  bytes() { return this.lists.reduce((n, l) => n + l.states.reduce((m, x) => m + (x.mem ? x.mem.length : x.delta ? x.delta.at.length * 3 : 0) + 2000, 0), 0); }
 }
 // Let go of the saved states of the tunes seen longest ago until all fit in limit bytes. keep (the tune on screen) stays.
 function trimSaved(owners, keep, limit) {
@@ -571,17 +578,24 @@ class Tune {
   savedState(k, frame) {
     const saved = this.saved, p = this.rip.parts[k];
     if (!saved || saved.count !== this.rip.parts.length || saved.rate !== this.chip.fs / this.chip.os) return null;
-    const at = saved.nearest(k, frame);
-    if (at < 0) return null;
     let x = null;
-    try { x = saved.state(k, at); } catch (e) { x = null; }
-    const good = x && x.mem && x.mem.length === 65536 && x.frame >= p.start && x.frame <= frame && x.frame < p.start + p.frames &&
-      (x.k === undefined || x.k === k) && Array.isArray(x.cpu) && x.cpu.length === 11 && Array.isArray(x.live) &&
-      x.chip && x.chip.v && x.chip.v.length === 3 && x.chip.reg && x.chip.reg.length === 32 && (!this.rebuilt || (x.rb && x.rb.playAt));
-    if (good) return x;
+    try {
+      const at = saved.nearest(k, frame);
+      if (at < 0) return null;
+      x = saved.state(k, at);
+      if (this.fits(x, k, frame)) return x;
+    } catch (e) { /* damaged in a way that fits() could not look at */ }
     if (typeof console !== "undefined") console.warn("A saved state is not good for a jump: it is not used (part " + k + ")");
     saved.begin(k); // the part is scanned again when it is wanted
     return null;
+  }
+  // whether a saved state of part k is what restore() needs for a jump to the frame (a player can ask for more)
+  fits(x, k, frame) {
+    const p = this.rip.parts[k];
+    return !!(x && x.mem && x.mem.length === 65536 && x.frame >= p.start && x.frame <= frame && x.frame < p.start + p.frames &&
+      (x.k === k || x.k === undefined && this.k === undefined) && Number.isFinite(x.left) &&
+      Array.isArray(x.cpu) && x.cpu.length === 11 && Array.isArray(x.live) &&
+      x.chip && Array.isArray(x.chip.v) && x.chip.v.length === 3 && x.chip.reg && x.chip.reg.length === 32 && Number.isFinite(x.chip.frac));
   }
   // The same, as a generator that gives up the thread about every sliceMs, so a page can stop it between two steps
   *seekWarmSteps(frame, seconds = 2, longest = 16) {
@@ -624,7 +638,9 @@ class Tune {
   }
   // One part
   *scanPart(k, seconds = 10) {
-    const saved = this.saved ||= new SavedStates(this.rip.parts.length, this.chip.fs / this.chip.os), p = this.rip.parts[k], end = p.start + p.frames - 1;
+    const rate = this.chip.fs / this.chip.os, p = this.rip.parts[k], end = p.start + p.frames - 1;
+    if (!this.saved || this.saved.rate !== rate) this.saved = new SavedStates(this.rip.parts.length, rate); // states of another rate are no use
+    const saved = this.saved;
     saved.begin(k);
     this.seek(p.start); this.left = 0; this.chip.frac = 0;
     const every = Math.round(seconds * this.chip.clock / this.frameCycles); // calls, at the rate of this part

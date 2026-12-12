@@ -428,7 +428,7 @@ function stopPreload() {
 function preload(i) {
   stopPreload();
   if (i !== ti || typeof Worker === "undefined") return;
-  const owner = players[i], t = TUNES[i], sr = rateNow(), el = t.rip && document.getElementById(t.rip);
+  const owner = players[i], t = TUNES[i], sr = rateNow();
   if (!owner.saved || owner.saved.rate !== sr) owner.saved = new SavedStates(owner.rip.parts.length, sr);
   owner.savedUsed = Date.now(); trimSaved(players, owner, SAVED_LIMIT);
   const job = preloading = { worker: null, url: null, asked: new Set() };
@@ -442,12 +442,16 @@ function preload(i) {
     job.worker.onmessage = ({ data }) => {
       if (preloading !== job || !owner.saved) return;
       if (data.failed) fail(data.failed);
-      else if (Array.isArray(data.states) && owner.saved.has(data.part)) { owner.saved.give(data.part, data.states); trimSaved(players, owner, SAVED_LIMIT); }
+      else if (Array.isArray(data.states) && owner.saved.has(data.part)) {
+        try { owner.saved.give(data.part, data.states); } catch (e) { return fail(e.message); }
+        job.asked.delete(data.part); // it can be asked for again, if its states are let go
+        trimSaved(players, owner, SAVED_LIMIT);
+      }
     };
     job.worker.onerror = e => fail(e.message);
     job.worker.onmessageerror = () => fail("a message that could not be read");
     syncPreload(); // before the tune, so that a paused page does not read it
-    job.worker.postMessage({ bytes: bytesOf(t).slice(), sr, rip: el ? el.textContent : owner.rebuilt ? JSON.stringify(owner.compiled()) : null });
+    job.worker.postMessage({ bytes: bytesOf(t).slice(), sr, rip: owner.rebuilt ? JSON.stringify(owner.compiled()) : null });
     return true;
   };
   job.want = k => { // ask for a song once, unless it is done
