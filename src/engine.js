@@ -483,7 +483,9 @@ function sameChip(a, b) {
 // The states that a scan keeps along a tune, a list for each part. Of every four, one keeps all of the memory, and the
 // other three only the bytes that changed since the state before. A part is used once its scan is done.
 class SavedStates {
-  constructor(parts) { this.lists = Array.from({ length: parts }, () => ({ states: [], done: false, prev: null })); }
+  // parts: how many parts the tune has. rate: the sample rate of the chip that made the states (a state is only good for that rate)
+  constructor(parts, rate) { this.rate = rate; this.lists = Array.from({ length: parts }, () => ({ states: [], done: false, prev: null })); }
+  get count() { return this.lists.length; }
   has(k) { return Number.isInteger(k) && k >= 0 && k < this.lists.length; }
   isDone(k) { return this.lists[k].done; }
   states(k) { return this.lists[k].states; }
@@ -564,14 +566,30 @@ class Tune {
   // and the same phase on voices that use sync or ring modulation). It stops at a lead of `longest` seconds. A lead
   // that reaches the part start is exact. With a saved state it runs from that state. It returns the calls it ran.
   seekWarm(frame, seconds = 2, longest = 16) { let r; for (const it = this.seekWarmSteps(frame, seconds, longest); !(r = it.next()).done;); return r.value; }
+  // The saved state to start a jump from, or null when there is none that can be trusted. A state that is not what
+  // restore() needs (it came from another tune or sample rate, or it is damaged) is not used, and a damaged part is let go.
+  savedState(k, frame) {
+    const saved = this.saved, p = this.rip.parts[k];
+    if (!saved || saved.count !== this.rip.parts.length || saved.rate !== this.chip.fs / this.chip.os) return null;
+    const at = saved.nearest(k, frame);
+    if (at < 0) return null;
+    let x = null;
+    try { x = saved.state(k, at); } catch (e) { x = null; }
+    const good = x && x.mem && x.mem.length === 65536 && x.frame >= p.start && x.frame <= frame && x.frame < p.start + p.frames &&
+      (x.k === undefined || x.k === k) && Array.isArray(x.cpu) && x.cpu.length === 11 && Array.isArray(x.live) &&
+      x.chip && x.chip.v && x.chip.v.length === 3 && x.chip.reg && x.chip.reg.length === 32 && (!this.rebuilt || (x.rb && x.rb.playAt));
+    if (good) return x;
+    if (typeof console !== "undefined") console.warn("A saved state is not good for a jump: it is not used (part " + k + ")");
+    saved.begin(k); // the part is scanned again when it is wanted
+    return null;
+  }
   // The same, as a generator that gives up the thread about every sliceMs, so a page can stop it between two steps
   *seekWarmSteps(frame, seconds = 2, longest = 16) {
     const parts = this.rip.parts; let k = 0;
     frame = Math.max(parts[0].start, Math.min(frame, this.rip.total - 1));
     while (k < parts.length - 1 && parts[k + 1].start <= frame) k++;
-    const room = frame - parts[k].start, at = this.saved ? this.saved.nearest(k, frame) : -1;
-    if (at >= 0) { // the scan found the state near this frame: restore the closest one before it
-      const x = this.saved.state(k, at);
+    const room = frame - parts[k].start, x = this.savedState(k, frame);
+    if (x) { // the scan found the state near this frame: restore the closest one before it
       this.restore(x);
       yield* this.runSilentSteps(frame, { keep: true, fast: true });
       return frame - x.frame;
@@ -606,7 +624,7 @@ class Tune {
   }
   // One part
   *scanPart(k, seconds = 10) {
-    const saved = this.saved ||= new SavedStates(this.rip.parts.length), p = this.rip.parts[k], end = p.start + p.frames - 1;
+    const saved = this.saved ||= new SavedStates(this.rip.parts.length, this.chip.fs / this.chip.os), p = this.rip.parts[k], end = p.start + p.frames - 1;
     saved.begin(k);
     this.seek(p.start); this.left = 0; this.chip.frac = 0;
     const every = Math.round(seconds * this.chip.clock / this.frameCycles); // calls, at the rate of this part

@@ -429,7 +429,7 @@ function preload(i) {
   stopPreload();
   if (i !== ti || typeof Worker === "undefined") return;
   const owner = players[i], t = TUNES[i], sr = rateNow(), el = t.rip && document.getElementById(t.rip);
-  if (!owner.saved || owner.savedRate !== sr) { owner.saved = new SavedStates(owner.rip.parts.length); owner.savedRate = sr; }
+  if (!owner.saved || owner.saved.rate !== sr) owner.saved = new SavedStates(owner.rip.parts.length, sr);
   owner.savedUsed = Date.now(); trimSaved(players, owner, SAVED_LIMIT);
   const job = preloading = { worker: null, url: null, asked: new Set() };
   const fail = why => { if (preloading === job) { console.warn("No saved states for jumps:", why); owner.saved = null; stopPreload(); } }; // jumps keep the lead-in
@@ -1280,7 +1280,7 @@ function ensureAudio() {
   if (ctx) return;
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC(); player.chip.setRate(ctx.sampleRate); makeNode();
-  if (player.savedRate && player.savedRate !== ctx.sampleRate) { player.saved = null; preload(ti); } // saved states are for one sample rate
+  if (player.saved && player.saved.rate !== ctx.sampleRate) { player.saved = null; preload(ti); } // saved states are for one sample rate
 }
 // where a song's music starts: the first call whose row on screen holds a note (Synth Sample's songs open with
 // a second of setup); a part with no patterns starts at its start. Found once per part.

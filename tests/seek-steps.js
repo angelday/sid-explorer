@@ -134,6 +134,45 @@ test("saved states: full and changed ones, their size, and giving a part to anot
   for (const k of [null, "", false, 0.5, undefined, NaN, "1"]) assert.equal(other.has(k), false, `has(${String(k)})`);
 });
 
+test("a saved state that cannot be trusted is not used, and the jump runs from a lead-in", () => {
+  const t = open("Commando.sid"), k = 2, p = t.rip.parts[k], target = p.start + 60; // before the second state: the first one, a full one, is the closest
+  t.seek(p.start); t.runSilent(target); const exact = [JSON.stringify({ ...t.capture(), mem: 0, chip: null }), chipTrace(t.chip)];
+  const player = () => JSON.stringify({ ...t.capture(), mem: 0, chip: null });
+  const damage = {
+    "memory of the wrong size": x => { x.mem = new Uint8Array(100); },
+    "a frame from another part": x => { x.frame = t.rip.parts[0].start + 5; },
+    "no cpu": x => { x.cpu = null; },
+    "a chip without voices": x => { x.chip = {}; },
+    "another part": x => { x.k = k + 1; },
+  };
+  for (const [what, hurt] of Object.entries(damage)) {
+    t.saved = null; for (const _ of t.scanPart(k, 2)); // a state every 2 s
+    const states = t.saved.states(k), at = t.saved.nearest(k, target);
+    assert.ok(at >= 0 && states[at].mem, "a full state to damage");
+    hurt(states[at]);
+    const warn = console.warn; let warned = 0; console.warn = () => { warned++; };
+    let lead; try { lead = t.seekWarm(target, 2, Infinity); } finally { console.warn = warn; }
+    assert.equal(warned, 1, `${what}: a warning`);
+    assert.equal(t.saved.isDone(k), false, `${what}: the part is let go`);
+    assert.ok(lead > 0 && t.frame === target, `${what}: a jump from a lead-in`);
+    assert.equal(player(), exact[0], `${what}: the player is where a full run puts it`);
+    assert.ok(sameChip(exact[1], chipTrace(t.chip)), `${what}: and the chip sounds the same`);
+  }
+});
+
+test("saved states of another sample rate or another tune are not used, and are kept", () => {
+  const t = open("Commando.sid"), k = 2, p = t.rip.parts[k], target = p.start + 300;
+  for (const _ of t.scanPart(k, 2));
+  const mine = t.saved;
+  assert.ok(t.savedState(k, target), "the states fit");
+  t.saved = new SavedStates(t.rip.parts.length, 44100); t.saved.give(k, mine.states(k)); // the same states, said to be for another rate
+  assert.equal(t.savedState(k, target), null, "another sample rate");
+  assert.ok(t.saved.isDone(k), "it is not the states that are wrong, so they stay");
+  t.saved = new SavedStates(t.rip.parts.length + 1, mine.rate); t.saved.give(k, mine.states(k)); // from a tune with more parts
+  assert.equal(t.savedState(k, target), null, "another tune");
+  t.saved = null; assert.equal(t.savedState(k, target), null, "no states at all");
+});
+
 test("the tunes seen longest ago go first when too much is kept", () => {
   const mk = (n, used) => { const saved = new SavedStates(1); saved.begin(0); for (let i = 0; i < n * 4; i += 4) saved.add(0, { frame: i, mem: new Uint8Array(65536) }); saved.finish(0); return { saved, savedUsed: used }; };
   const a = mk(1, 1), b = mk(1, 2), c = mk(1, 3), keep = mk(1, 4), one = a.saved.bytes();

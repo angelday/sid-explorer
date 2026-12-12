@@ -51,7 +51,7 @@ test("the states it sends start a jump that matches a run from the part start", 
   assert.ok(m.states.length > 1 && m.states[0].mem && m.states.some(s => s.delta && !s.mem), "full and changed states");
   const t = openTune(Buffer.from(bytes), 48000), p = t.rip.parts[1], target = p.start + Math.floor(p.frames * 0.6);
   t.seek(p.start); t.runSilent(target); const exact = JSON.stringify(t.capture());
-  t.saved = new SavedStates(t.rip.parts.length); t.saved.give(1, m.states);
+  t.saved = new SavedStates(t.rip.parts.length, 48000); t.saved.give(1, m.states);
   t.seekWarm(target);
   assert.equal(JSON.stringify(t.capture()), exact);
 });
@@ -85,7 +85,7 @@ test("a compiled tune: the worker uses the compiled form, and its states start a
   assert.ok(m.states.length > 1);
   const t = new RebuiltPlayer(Buffer.from(wiz), 48000, true).load(rip), p = t.rip.parts[1], target = p.start + Math.floor(p.frames * 0.5);
   t.seek(p.start); t.runSilent(target); const exact = t.capture();
-  t.saved = new SavedStates(t.rip.parts.length); t.saved.give(1, m.states);
+  t.saved = new SavedStates(t.rip.parts.length, 48000); t.saved.give(1, m.states);
   t.seekWarm(target); const got = t.capture();
   for (const f of ["frame", "k", "cpu", "rb"]) assert.deepEqual(got[f], exact[f], f); // rb holds the timer (latch) and the call routine
   for (const c of [got, exact]) { delete c.chip.dcx; delete c.chip.dcy; } // the output filter: see seek-warm.js
