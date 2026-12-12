@@ -300,7 +300,8 @@ class SID {
   }
   // render n samples into out[offset..]
   render(out, offset, n) {
-    const V = this.v, os = this.os, norm = 1 / (2048 * 255 * 4.2);
+    const V = this.v, os = this.os, norm = 1 / (2048 * 255 * 4.2), mute = this.mute, route = this.route;
+    let filt = 0, direct = 0, fresh = false; // the mix of the last step: it stays the same while no voice moves
     for (let s = 0; s < n; s++) {
       let sum = 0;
       for (let k = 0; k < os; k++) {
@@ -308,22 +309,27 @@ class SID {
         for (let i = 0; i < 3; i++) {
           const v = V[i];
           if (v.ctrl & 8) { v.acc = 0; v.rise = false; }
-          else {
+          else if (c) {
             const n0 = v.acc, n1 = n0 + v.freq * c;
             v.rise = n0 < 0x800000 && n1 >= 0x800000;
-            if (Math.floor((n1 - 0x80000) / 0x100000) > Math.floor((n0 - 0x80000) / 0x100000)) {
+            if ((n1 - 0x80000) >> 20 > (n0 - 0x80000) >> 20) { // a bit of the noise register's clock goes up
               const l = v.lfsr; v.lfsr = ((l << 1) | ((l >> 22 ^ l >> 17) & 1)) & 0x7FFFFF;
             }
             v.acc = n1 & 0xFFFFFF;
-          }
-          this.adsr(v, c);
+          } else v.rise = false;
+          if (c) this.adsr(v, c); // the envelope runs when the test bit holds the oscillator too
         }
-        for (let i = 0; i < 3; i++) if ((V[i].ctrl & 2) && V[(i + 2) % 3].rise) V[i].acc = 0;
-        let filt = 0, direct = 0;
-        for (let i = 0; i < 3; i++) {
-          if (this.mute >> i & 1) continue;
-          const v = V[i], o = (this.wave(v, V[(i + 2) % 3]) - 0x800) * v.env;
-          if (this.route >> i & 1) filt += o; else if (i < 2 || !this.v3off) direct += o;
+        if (c) {
+          for (let i = 0; i < 3; i++) if ((V[i].ctrl & 2) && V[(i + 2) % 3].rise) V[i].acc = 0;
+        }
+        if (c || !fresh) {
+          filt = 0; direct = 0; fresh = true;
+          for (let i = 0; i < 3; i++) {
+            if (mute >> i & 1) continue;
+            const filtered = route >> i & 1;
+            const v = V[i], o = (this.wave(v, V[(i + 2) % 3]) - 0x800) * v.env;
+            if (filtered) filt += o; else if (i < 2 || !this.v3off) direct += o;
+          }
         }
         const hp = filt - this.lp - this.damp * this.bp;
         this.bp += this.ff * hp; this.lp += this.ff * this.bp;
