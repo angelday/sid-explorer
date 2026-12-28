@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-28)
 
 - Keep the oscilloscope running in instrument mode when the audio output has a long delay, such as Bluetooth headphones.
 - Stop the oscilloscope from going blank for single frames.
