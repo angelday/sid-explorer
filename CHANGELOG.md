@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Keep the oscilloscope running in instrument mode when the audio output has a long delay, such as Bluetooth headphones.
+- Stop the oscilloscope from going blank for single frames.
+- Match the colors of Envelope and Gate in the legend to what is drawn.
+
 ## 1.0.1 (2026-12-09)
 
 - Fix silent or quiet drum hits when playing Commando instruments. [#1](https://github.com/angelday/sid-explorer/pull/1)

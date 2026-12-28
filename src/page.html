@@ -262,7 +262,7 @@ footer span{white-space:nowrap}
     <div class="jview">
       <div class="pane"><div class="cv"><canvas id="scope"></canvas></div><div class="cap"><span>Output, what you hear</span></div></div>
       <div class="pane"><div class="cv"><canvas id="trace"></canvas></div>
-        <div class="cap"><span class="long">Last 3 s, one column per frame:</span><span><i class="sw" style="background:var(--wtri)"></i>Triangle</span><span><i class="sw" style="background:var(--wsaw)"></i>Saw</span><span><i class="sw" style="background:var(--wpul)"></i>Pulse</span><span><i class="sw" style="background:var(--wnoi)"></i>Noise</span><span><i class="sw" style="background:#fff"></i>Mixed</span><span><i class="sw" style="background:#a39bec;opacity:.6"></i>Envelope</span><span><i class="sw" style="background:#9ad284"></i>Gate</span></div></div>
+        <div class="cap"><span class="long">Last 3 s, one column per frame:</span><span><i class="sw" style="background:var(--wtri)"></i>Triangle</span><span><i class="sw" style="background:var(--wsaw)"></i>Saw</span><span><i class="sw" style="background:var(--wpul)"></i>Pulse</span><span><i class="sw" style="background:var(--wnoi)"></i>Noise</span><span><i class="sw" style="background:#fff"></i>Mixed</span><span><i class="sw" style="background:#fff;opacity:.7"></i>Envelope</span><span><i class="sw" style="background:var(--play)"></i>Gate</span></div></div>
     </div>
     <div class="setup" id="setup" hidden>
       <div class="what" id="sWhat"></div>
@@ -1075,7 +1075,7 @@ const scopeQ = [];
 function scopeSamples(now, len) {
   if (!ctx || !scopeQ.length) return null;
   const sr = ctx.sampleRate; let e = scopeQ.length - 1;
-  while (e > 0 && scopeQ[e].t > now) e--;
+  while (e > 0 && (now - scopeQ[e].t) * sr < 1) e--; // the last buffer with something heard by now
   let pos = Math.min(scopeQ[e].d.length, Math.floor((now - scopeQ[e].t) * sr));
   if (pos <= 0) return null;
   const out = new Float32Array(len); let w = len;
@@ -1137,7 +1137,8 @@ function makeNode() {
       }
     } catch (err) { out.fill(0, i); $("err").textContent = err.message; }
     if (queue.length > 400) queue.splice(0, queue.length - 400);
-    scopeQ.push({ t: t0, d: out.slice() }); if (scopeQ.length > 12) scopeQ.shift();
+    // three seconds of sound: the oscilloscope looks back by the delay of the audio output, which is long on Bluetooth
+    scopeQ.push({ t: t0, d: out.slice() }); while (scopeQ.length * n > 3 * sr) scopeQ.shift();
   };
   node.connect(ctx.destination);
 }
