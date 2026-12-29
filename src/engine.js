@@ -330,7 +330,8 @@ class SID {
           else if (c) {
             const n0 = v.acc, n1 = n0 + v.freq * c;
             v.rise = n0 < 0x800000 && n1 >= 0x800000;
-            if ((n1 - 0x80000) >> 20 > (n0 - 0x80000) >> 20) { // a bit of the noise register's clock goes up
+            // each time a bit of the noise register's clock goes up (more than once in a step only below 16 kHz)
+            for (let e = ((n1 - 0x80000) >> 20) - ((n0 - 0x80000) >> 20); e > 0; e--) {
               const l = v.lfsr; v.lfsr = ((l << 1) | ((l >> 22 ^ l >> 17) & 1)) & 0x7FFFFF;
             }
             v.acc = n1 & 0xFFFFFF;
