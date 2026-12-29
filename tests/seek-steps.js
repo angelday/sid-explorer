@@ -584,6 +584,68 @@ test("a jump keeps OSC3 and ENV3 right for reads before the point and after it",
   }
 });
 
+test("checkpoint restore matches the active mute mask without leaking muted voices", () => {
+  const maxAbs = buf => buf.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+
+  // Single loud filtered voice on voice 0; voice 1 is silent.
+  const oneVoice = makePsid(
+    [
+      ...sidWrite(21, 0x00), ...sidWrite(22, 0x60), // filter cutoff
+      ...sidWrite(23, 0x81),                        // route voice 0 through filter, resonance 8
+      ...sidWrite(24, 0x1F),                        // LP filter, volume 15
+      ...sidWrite(0, 0x00), ...sidWrite(1, 0x08),
+      ...sidWrite(5, 0x00), ...sidWrite(6, 0xF0),
+      ...sidWrite(4, 0x21),                         // sawtooth, gate on
+      0x60,
+    ],
+    [0x60]
+  );
+
+  const t = new RebuiltPlayer(oneVoice, 48000);
+  for (const _ of t.scanPart(0, 2));
+  const cp = t.saved.states(0)[1].frame;
+  assert.ok(cp > 0, "second checkpoint is after part start");
+
+  t.chip.mute = 5; // solo silent voice 1
+  const out = new Float32Array(2048);
+  t.seekWarm(cp);
+  t.chip.render(out, 0, out.length);
+  assert.equal(maxAbs(out), 0, "exact checkpoint seek under solo mask is silent");
+
+  t.seekWarm(cp + 5);
+  t.chip.render(out, 0, out.length);
+  assert.equal(maxAbs(out), 0, "near-checkpoint seek under solo mask is silent");
+
+  // Two filtered voices: voice 0 and voice 1 both routed through the filter.
+  const twoVoices = makePsid(
+    [
+      ...sidWrite(21, 0x00), ...sidWrite(22, 0x60),
+      ...sidWrite(23, 0x83),                        // route voices 0 and 1 through filter
+      ...sidWrite(24, 0x1F),
+      ...sidWrite(0, 0x00), ...sidWrite(1, 0x08),
+      ...sidWrite(5, 0x00), ...sidWrite(6, 0xF0),
+      ...sidWrite(4, 0x21),
+      ...sidWrite(7, 0x00), ...sidWrite(8, 0x0C),
+      ...sidWrite(12, 0x00), ...sidWrite(13, 0xF0),
+      ...sidWrite(11, 0x21),
+      0x60,
+    ],
+    [0x60]
+  );
+
+  const t2 = new RebuiltPlayer(twoVoices, 48000);
+  for (const _ of t2.scanPart(0, 2));
+  const cp2 = t2.saved.states(0)[1].frame;
+
+  t2.chip.mute = 5; // solo voice 1
+  const cont = new Float32Array(2048), jumped = new Float32Array(2048);
+  t2.seek(0); t2.runSilent(cp2); t2.chip.render(cont, 0, cont.length);
+  t2.seekWarm(cp2); t2.chip.render(jumped, 0, jumped.length);
+  let maxDiff = 0;
+  for (let i = 0; i < cont.length; i++) maxDiff = Math.max(maxDiff, Math.abs(cont[i] - jumped[i]));
+  assert.ok(maxDiff < 1e-6, `soloed filtered voice matches continuous playback (diff ${maxDiff})`);
+});
+
 test("a tune that makes its calls shorter near the point still gives the filter and the output time to settle", () => {
   // A held voice with a constant output. The calls are 61,442 cycles apart, and calls 32 to 63 only 1,026.
   const timed = makePsid(
@@ -609,11 +671,11 @@ test("a tune that makes its calls shorter near the point still gives the filter 
     const t = new RebuiltPlayer(timed, rate);
     const sound = () => { const out = new Float32Array(256); t.step(); t.chip.render(out, 0, out.length); return out; };
     const same = (a, b, what) => assert.ok(a.every((x, i) => Math.abs(x - b[i]) < 1e-9), `${what}, ${rate} Hz: first samples ${b[0]}, a full run has ${a[0]}`);
-    for (const mute of [0]) for (const target of [45, 62]) {
+    for (const mute of [0, 6]) for (const target of [45, 62]) {
       t.chip.mute = mute;
       t.saved = null; t.seek(0); t.runSilent(target); const exact = sound();
       t.seekWarm(target); same(exact, sound(), `no saved states, mute ${mute}, frame ${target}`);
-      for (const seconds of [10, 1]) { // 10 s: only the state at frame 0 is near. 1 s: there is one closer to the point
+      for (const seconds of [10, 1]) { // 10 s: only the state at frame 0 is near. 1 s: one is too close to the point for a mute
         t.chip.mute = 0; for (const _ of t.scanPart(0, seconds)); t.chip.mute = mute;
         t.seekWarm(target); same(exact, sound(), `a state every ${seconds} s, mute ${mute}, frame ${target}`);
       }

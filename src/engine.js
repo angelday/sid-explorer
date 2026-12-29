@@ -712,12 +712,16 @@ class Tune {
     const parts = this.rip.parts; let k = 0;
     frame = Math.max(parts[0].start, Math.min(frame, this.rip.total - 1));
     while (k < parts.length - 1 && parts[k + 1].start <= frame) k++;
-    const start = parts[k].start, x = this.savedState(k, frame); let top = 0;
+    const start = parts[k].start; let top = 0;
     const rising = function* (steps) { let r; while (!(r = steps.next()).done) yield top = Math.max(top, r.value); return r.value; }; // a second run does not take the progress back
-    if (x) { // the scan found the state near this frame: restore the closest one before it
+    // the scan found the state near this frame: restore the closest one before it
+    for (let x = this.savedState(k, frame); x; x = this.savedState(k, x.frame - 1)) {
       this.restore(x);
-      yield* rising(this.runSilentSteps(frame, { keep: true, fast: true }));
-      return frame - x.frame;
+      // The filter and the output of a saved state hold the sound of all voices. With a voice muted they start from
+      // silence, and a state less than settleTime() before the frame is too close: the one before it is used.
+      if (this.chip.mute) this.chip.lp = this.chip.bp = this.chip.dcx = this.chip.dcy = 0;
+      const time = yield* rising(this.runSilentSteps(frame, { keep: true, fast: true }));
+      if (!this.chip.mute || time >= settleTime(this.chip) || x.frame === start) return frame - x.frame;
     }
     this.seek(start); this.left = 0; this.chip.frac = 0; // as a scan starts, so that both end the same
     const lead = Math.round(seconds * this.chip.clock / this.frameCycles); // calls, at the rate of this part
@@ -766,7 +770,7 @@ class Tune {
   runSilent(frame, options) { for (const _ of this.runSilentSteps(frame, options)); }
   // keep: go on from the time left over by the last run. fast: leave out the output stage, except for the last
   // settleTime() seconds before the frame (see SID.advance). lead: with fast, leave out the filter too, except for this many calls
-  // before the frame (see SID.skip).
+  // before the frame (see SID.skip). It returns the seconds from where it started to the frame.
   // How many calls the last settleTime() seconds take is worked out from the average call. A tune on the CIA timer can make its
   // calls shorter near the frame, so for such a tune the run keeps marks on the way. When the end was too short,
   // it goes back to a mark that is far enough, and runs from there in full.
@@ -798,6 +802,7 @@ class Tune {
       this.restore(mark.state);
       yield* this.runSilentSteps(frame, { keep: true });
     }
+    return time;
   }
   pattern(ptr) {
     let p = this.patCache.get(ptr);
