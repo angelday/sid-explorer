@@ -1283,7 +1283,7 @@ function makeNode() {
   node.onaudioprocess = e => {
     const out = e.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
     const t0 = e.playbackTime || ctx.currentTime + n / sr;
-    if (busy || jump.active) { out.fill(0); return; } // a jump is moving the player
+    if (busy || jump.active || !playing) { out.fill(0); return; } // a jump is moving the player, or the song is paused
     let i = 0;
     try {
       while (i < n) {
@@ -1331,7 +1331,7 @@ function firstNote(k) {
 // page free between them, so a click or a key can stop it. A stop puts the player back where it was. While it
 // works, the audio is silent, the screen stays where it is and the player is not used by anything else.
 const jump = {
-  current: null, // { before, cancelled, el }
+  current: null, // { cancelled, before, toNext, queue, t0, el }: before, toNext and queue are put back when the jump is stopped, t0 is when it started
   get active() { return this.current !== null; },
   // to: where on the part, in percent, the point is. The screen shows the highlight before the work starts.
   async run(el, frame, to) {
@@ -1339,7 +1339,9 @@ const jump = {
     const from = el.classList.contains("cur") ? parseFloat(el.style.getPropertyValue("--p")) || 0 : 0;
     el.style.setProperty("--from", Math.min(from, to).toFixed(2) + "%"); el.style.setProperty("--span", Math.abs(to - from).toFixed(2) + "%");
     el.style.setProperty("--dir", to < from ? "270deg" : "90deg"); // the progress goes the way of the jump: from the playhead to the point
-    const tune = ti, job = this.current = { cancelled: false, before: player.capture(), el };
+    const tune = ti, job = this.current = {
+      cancelled: false, before: player.capture(), toNext, queue: queue.slice(), t0: ctx ? ctx.currentTime : 0, el,
+    };
     queue = []; toNext = 0; // the screen does not follow the audio that was made before the click
     el.style.setProperty("--prog", "0%"); el.classList.add("seeking"); document.body.classList.add("seeking");
     try {
@@ -1363,7 +1365,12 @@ const jump = {
   },
   cancel(job = this.current) { // it returns whether there was a jump to cancel
     if (!job || job !== this.current) return false;
-    job.cancelled = true; player.restore(job.before); queue = []; toNext = 0; this.end(job);
+    job.cancelled = true;
+    player.restore(job.before);
+    toNext = job.toNext;
+    const shift = ctx ? Math.max(0, ctx.currentTime - job.t0) : 0;
+    queue = job.queue.map(q => ({ t: q.t + shift, s: q.s }));
+    this.end(job);
     return true;
   },
   end(job) { // not the end of a newer jump
@@ -1391,8 +1398,8 @@ async function toggle() {
   try {
     ensureAudio();
     // the new state counts at once: a Space pressed before the audio has caught up (say while a tune is read) toggles it back
-    if (playing) { // stopping the song stops a jump, and the screen and the audio go on from where the player is
-      playing = false; if (jump.cancel()) arrive(); setIcon(); syncPreload(); releaseAll(); await ctx.suspend();
+    if (playing) { // stopping the song stops a jump, and the screen and the audio stay where they were
+      playing = false; jump.cancel(); setIcon(); syncPreload(); releaseAll(); await ctx.suspend();
     }
     else {
       if (stepped) { stepped = false; makeNode(); } // play from the row on screen, not the audio made before the pause
@@ -1597,7 +1604,7 @@ addEventListener("keyup", e => {
 
 function loop() {
   const now = ctx ? ctx.currentTime - (ctx.outputLatency || 0) : 0;
-  if (ctx && queue.length && !jump.active) { // while a jump works, the screen stays where it is
+  if (ctx && queue.length && playing && !jump.active) { // while the song is paused or a jump works, the screen stays where it is
     while (queue.length > 1 && queue[1].t <= now) record(queue.shift().s);
     if (queue[0].t <= now && queue[0].s !== cur) { cur = queue[0].s; record(cur); draw(cur); }
   }
