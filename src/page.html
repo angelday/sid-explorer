@@ -373,7 +373,7 @@ function openCompiled(t, sr) {
 }
 // Preload: a worker, a thread of its own, reads the tune again, runs it silently and keeps its state every
 // 10 s. The page does none of that work. A jump then starts from the closest saved state of its part, and the
-// lead-in stays short. A jump uses the states up to where the scan of its part has got, and the lead-in beyond. Only the tune on screen gets a
+// run to the point stays short. A jump uses the states up to where the scan of its part has got, and beyond that it runs from the start of the part. Only the tune on screen gets a
 // worker: a new tune stops the one before.
 let preloading = null;
 const WORKER = `
@@ -442,7 +442,7 @@ function preload(i) {
   if (!owner.saved || owner.saved.rate !== sr) { owner.saved = new SavedStates(owner.rip.parts.length, sr); owner.saved.onChange = showReady; showReady(); }
   owner.savedUsed = Date.now(); trimSaved(players, owner, SAVED_LIMIT);
   const job = preloading = { pool: null, url: null, rip: undefined };
-  const fail = why => { if (preloading === job) { console.warn("No saved states for jumps:", why); owner.saved = null; stopPreload(); showReady(); } }; // jumps keep the lead-in
+  const fail = why => { if (preloading === job) { console.warn("No saved states for jumps:", why); owner.saved = null; stopPreload(); showReady(); } }; // jumps run from the start of the part
   const spawn = () => { // a worker for the pool, or null
     let worker;
     try {

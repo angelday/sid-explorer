@@ -317,6 +317,31 @@ class SID {
   // dcy, which follow the output, fall behind and catch up within a fraction of a second of normal rendering (a run
   // that keeps a state does that before it).
   advance(n) { this.run(n, null, 0); }
+  // Let n samples of time pass for the oscillators and the envelopes only. They end exactly where run() leaves them, and
+  // many times sooner. The filter and the output stage stand still, so a run that needs the sound goes on with advance()
+  // or render() for a while. A tune can read the oscillator and the envelope of voice 3, so they must be right at any time.
+  skip(n) {
+    const V = this.v, sync = V.some(v => v.ctrl & 2); // a sync depends on which step a voice wraps in, so it goes step by step
+    let total = 0;
+    for (let s = n * this.os; s > 0; s--) { // the same sums as run(), so that the cycles and frac are the same to the last bit
+      this.frac += this.cps; const c = this.frac | 0; this.frac -= c; total += c;
+      if (sync && c) this.skipWaves(c);
+    }
+    if (!sync) this.skipWaves(total);
+    for (const v of V) this.adsr(v, total);
+  }
+  skipWaves(c) {
+    const V = this.v;
+    for (const v of V) {
+      if (v.ctrl & 8) { v.acc = 0; v.rise = false; continue; }
+      const n0 = v.acc, n1 = n0 + v.freq * c; // more than 32 bits for a long skip, so no bit operators on n1
+      v.rise = n0 < 0x800000 && n1 >= 0x800000; // only a skip of one step uses it
+      let l = v.lfsr;
+      for (let k = Math.floor((n1 - 0x80000) / 0x100000) - Math.floor((n0 - 0x80000) / 0x100000); k > 0; k--) l = ((l << 1) | ((l >> 22 ^ l >> 17) & 1)) & 0x7FFFFF;
+      v.lfsr = l; v.acc = n1 % 0x1000000;
+    }
+    for (let i = 0; i < 3; i++) if ((V[i].ctrl & 2) && V[(i + 2) % 3].rise) V[i].acc = 0;
+  }
   run(n, out, offset) {
     const light = out === null, V = this.v, os = this.os, norm = 1 / (2048 * 255 * 4.2), mute = this.mute, route = this.route;
     let filt = 0, direct = 0, fresh = false; // the mix of the last step: it stays the same while no voice moves
@@ -464,23 +489,6 @@ function rowsOf(ptr, events, len) {
 const rowIn = (e, left) => e.tick + Math.max(0, Math.min(e.d, e.d - (left > 127 ? -1 : left)));
 
 // ---------------------------------------------------------------- shared player interface
-// what the chip remembers of the past, to tell when a longer silent run no longer changes the sound
-const chipTrace = c => ({ v: c.v.map(v => ({ env: v.env, state: v.state, acc: v.acc, ctrl: v.ctrl })) });
-function sameChip(a, b) {
-  // The filter is not compared: lp and bp hold the wave as it is at that sample, so they differ with the phase,
-  // and the filter forgets its past in a few milliseconds, far less than a lead-in.
-  // The envelopes: the rate counters differ between runs, so one step is allowed.
-  const phase = new Set(), silent = v => v.env === 0 && v.state === RELEASE;
-  for (let i = 0; i < 3; i++) {
-    if (Math.abs(a.v[i].env - b.v[i].env) > 1 || a.v[i].state !== b.v[i].state) return false;
-    if ((a.v[i].ctrl | b.v[i].ctrl) & 6 && !silent(b.v[i])) { phase.add(i); phase.add((i + 2) % 3); } // sync or ring: the voice and the one it follows
-  }
-  for (const i of phase) { // a 64th of a cycle apart is the same sound
-    const d = (a.v[i].acc - b.v[i].acc) & 0xFFFFFF;
-    if (Math.min(d, 0x1000000 - d) > 0x40000) return false;
-  }
-  return true;
-}
 // The states that a scan keeps along a tune, a list for each part. Of every four, one keeps all of the memory, and the
 // other three only the bytes that changed since the state before. A part is used once its scan is done.
 class SavedStates {
@@ -636,8 +644,6 @@ function trimSaved(owners, keep, limit) {
   let total = (keep.saved ? keep.saved.bytes() : 0) + others.reduce((n, o) => n + o.saved.bytes(), 0);
   while (total > limit && others.length) { const o = others.shift(); total -= o.saved.bytes(); o.saved = null; }
 }
-// run a stepped generator, with the progress that it yields (0 to 1) mapped into lo to hi
-function* scaled(steps, lo, hi) { for (const f of steps) yield lo + (hi - lo) * f; }
 class Tune {
   constructor(bytes, sampleRate = 48000, model, clock) {
     this.sid = parseSid(bytes);
@@ -670,15 +676,14 @@ class Tune {
     for (let r = 0; r < 25; r++) this.chip.write(r, regs[r]);
   }
   // Like seek, but the chip also holds the sound of that point: a note that sounds there goes on
-  // instead of starting again. The player and the chip run silently from a lead before the frame. The lead
-  // doubles from about 2 s until the chip at the frame is the same as with the shorter lead (the same envelopes,
-  // and the same phase on voices that use sync or ring modulation). It stops at a lead of `longest` seconds. A lead
-  // that reaches the part start is exact. With a saved state it runs from that state. It returns the calls it ran.
-  seekWarm(frame, seconds = 2, longest = 16) { let r; for (const it = this.seekWarmSteps(frame, seconds, longest); !(r = it.next()).done;); return r.value; }
+  // instead of starting again. With a saved state it runs from that state. Without one it runs from the start of the part.
+  // The oscillators and the envelopes are exact all the way, because a tune can read them, at the point or after it.
+  // The filter forgets its past in a few milliseconds, so it runs only for the last `seconds`. It returns the calls it ran.
+  seekWarm(frame, seconds = 2) { let r; for (const it = this.seekWarmSteps(frame, seconds); !(r = it.next()).done;); return r.value; }
   // The saved state to start a jump from, or null when there is none that can be trusted. A state that is not what
   // restore() needs (it came from another tune or sample rate, or it is damaged) is not used, and a damaged part is let go.
   savedState(k, frame) {
-    const saved = this.saved, p = this.rip.parts[k];
+    const saved = this.saved;
     if (!saved || saved.count !== this.rip.parts.length || saved.rate !== this.chip.fs / this.chip.os) return null;
     let x = null;
     try {
@@ -700,28 +705,20 @@ class Tune {
       x.chip && Array.isArray(x.chip.v) && x.chip.v.length === 3 && x.chip.reg && x.chip.reg.length === 32 && Number.isFinite(x.chip.frac));
   }
   // The same, as a generator that gives up the thread about every sliceMs, so a page can stop it between two steps
-  *seekWarmSteps(frame, seconds = 2, longest = 16) {
+  *seekWarmSteps(frame, seconds = 2) {
     const parts = this.rip.parts; let k = 0;
     frame = Math.max(parts[0].start, Math.min(frame, this.rip.total - 1));
     while (k < parts.length - 1 && parts[k + 1].start <= frame) k++;
-    const room = frame - parts[k].start, x = this.savedState(k, frame);
+    const start = parts[k].start, x = this.savedState(k, frame);
     if (x) { // the scan found the state near this frame: restore the closest one before it
       this.restore(x);
       yield* this.runSilentSteps(frame, { keep: true, fast: true });
       return frame - x.frame;
     }
-    // The lead-in does not know how many passes it needs, and each pass fills half of what is left of the progress.
-    let pass = 0, lead = Math.round(seconds * this.chip.clock / (parts[k].frameCycles || this.frameCycles)), prev = null; // the call rate of this part
-    for (;;) {
-      lead = Math.min(lead, room);
-      const lo = 1 - 2 ** -pass, hi = 1 - 2 ** -(pass + 1), mid = lo + (hi - lo) * 0.1; // the way to the lead is a tenth of a pass
-      yield* scaled(this.seekSteps(frame - lead), lo, mid);
-      yield* scaled(this.runSilentSteps(frame, { fast: true }), mid, hi);
-      pass++;
-      const now = chipTrace(this.chip);
-      if (lead >= room || prev && sameChip(prev, now) || lead >= longest * this.chip.clock / this.frameCycles) return lead; // a lead of 16 s is the most a jump waits for
-      prev = now; lead *= 2;
-    }
+    this.seek(start); this.left = 0; this.chip.frac = 0; // as a scan starts, so that both end the same
+    const lead = Math.round(seconds * this.chip.clock / this.frameCycles); // calls, at the rate of this part
+    yield* this.runSilentSteps(frame, { keep: true, fast: true, lead });
+    return frame - start;
   }
   // everything that the player and the chip carry from one call to the next
   capture() {
@@ -763,20 +760,21 @@ class Tune {
   // The time left over from the last call (a part of a sample) goes on to the next call, so
   // runs of any length give the same chip. A new run starts at zero, unless keep is true.
   runSilent(frame, options) { for (const _ of this.runSilentSteps(frame, options)); }
-  // keep: go on from the time left over by the last run. fast: leave out the output stage, except for the last 0.6 s
-  // before the frame (see SID.advance)
-  *runSilentSteps(frame, { keep = false, fast = false } = {}) {
+  // keep: go on from the time left over by the last run. fast: leave out the output stage, except for the last
+  // 0.6 s before the frame (see SID.advance). lead: with fast, leave out the filter too, except for this many calls
+  // before the frame (see SID.skip).
+  *runSilentSteps(frame, { keep = false, fast = false, lead = Infinity } = {}) {
     let t0 = performance.now();
     const chip = this.chip, buf = new Float32Array(1024);
     if (!keep) { this.left = 0; chip.frac = 0; }
     let left = this.left || 0;
     const warm = Math.round(0.6 * chip.clock / this.frameCycles), from = this.frame; // calls
     while (this.frame < frame) {
-      const light = fast && frame - this.frame > warm, sr = chip.fs / chip.os; // the rate can change while a page starts its audio
+      const light = fast && frame - this.frame > warm, skip = light && frame - this.frame > lead, sr = chip.fs / chip.os; // the rate can change while a page starts its audio
       this.step(); left += sr * (this.nextCycles || this.frameCycles) / chip.clock;
       while (left > 0) {
         const m = Math.min(buf.length, Math.max(1, Math.ceil(left)));
-        if (light) chip.advance(m); else chip.render(buf, 0, m);
+        if (skip) chip.skip(m); else if (light) chip.advance(m); else chip.render(buf, 0, m);
         left -= m;
       }
       if (performance.now() - t0 >= this.sliceMs) { this.left = left; yield (this.frame - from) / Math.max(1, frame - from); t0 = performance.now(); }
@@ -1396,4 +1394,4 @@ function openTune(bytes, sampleRate) {
 Tune.prototype.sliceMs = 8; // how many ms a stepped run (seekSteps, runSilentSteps) works before it gives up the thread; tests set 0
 const Player = DanePlayer;
 
-if (typeof module !== "undefined") module.exports = { SavedStates, scanNeeded, startScan, playedNow, planWorker, ScanPool, trimSaved, chipTrace, sameChip, Player, DanePlayer, HubbardPlayer, FeilPlayer, Tune, openTune, readerFor, rowsOf, sidNote, callCycles, SID_C0, NTSC_CLOCK, SID, CPU, decodePattern, decodeHubbard, parseSid, analyzeRip, analyzeHubbard, FRAME_CYCLES, PAL_CLOCK };
+if (typeof module !== "undefined") module.exports = { SavedStates, scanNeeded, startScan, playedNow, planWorker, ScanPool, trimSaved, Player, DanePlayer, HubbardPlayer, FeilPlayer, Tune, openTune, readerFor, rowsOf, sidNote, callCycles, SID_C0, NTSC_CLOCK, SID, CPU, decodePattern, decodeHubbard, parseSid, analyzeRip, analyzeHubbard, FRAME_CYCLES, PAL_CLOCK };

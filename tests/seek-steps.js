@@ -1,8 +1,8 @@
 const path = require("path"), here = f => path.join(__dirname, "..", f);
 // The parts of a jump that tests/seek-warm.js does not reach: the steps and a stop halfway, the ends of a part, the
-// saved states as changes, the light run, and the edges of sameChip.
+// saved states as changes, the light run, and the skip that leaves out the filter.
 const { test } = require("node:test"), assert = require("node:assert"), fs = require("fs");
-const { openTune, chipTrace, sameChip, SavedStates, scanNeeded, startScan, planWorker, ScanPool, trimSaved } = require(here("src/engine.js"));
+const { SID, openTune, SavedStates, scanNeeded, startScan, planWorker, ScanPool, trimSaved } = require(here("src/engine.js"));
 const { RebuiltPlayer } = require(here("src/rebuild.js"));
 const hash = x => require("crypto").createHash("md5").update(x).digest("hex");
 const open = name => openTune(fs.readFileSync(here("tunes/" + name)), 48000);
@@ -25,17 +25,13 @@ test("a jump gives up the thread in steps, and a stop halfway puts the player ba
 
 test("a jump to the first and the last call of a part", () => {
   const t = open("Commando.sid"), p = t.rip.parts[1], last = p.start + p.frames - 1;
-  // the player (memory, cpu, frame) and the sound of the chip: a lead-in does not keep the phase of a silent voice
-  const sound = () => { const c = t.capture(); return [hash(JSON.stringify({ f: c.frame, k: c.k, cpu: c.cpu, mem: hash(t.mem) })), chipTrace(t.chip)]; };
   for (const target of [p.start, last]) {
-    t.saved = null; t.seek(p.start); t.runSilent(target); const [player, chip] = sound();
-    t.seek(p.start + 50); t.seekWarm(target, 2, Infinity);
+    t.saved = null; t.seek(p.start); t.runSilent(target); const exact = state(t);
+    t.seek(p.start + 50); t.seekWarm(target);
     assert.equal(t.frame, target);
-    const [player2, chip2] = sound();
-    assert.equal(player2, player, `player, frame ${target}`);
-    assert.ok(sameChip(chip, chip2), `chip, frame ${target}`);
+    assert.equal(state(t), exact, `frame ${target}`);
   }
-  t.saved = null; t.seek(p.start); t.seekWarm(p.start); // the first call of the part: no lead at all
+  t.saved = null; t.seek(p.start); t.seekWarm(p.start); // the first call of the part: nothing to run
   assert.equal(t.seekWarm(p.start), 0);
 });
 
@@ -64,26 +60,17 @@ test("the light run keeps everything but the output filter, at other sample rate
 test("a jump reports its progress: from 0 towards 1, and never back", () => {
   const t = open("Commando.sid"), p = t.rip.parts[0], target = p.start + p.frames - 50;
   t.sliceMs = 0;
-  const progress = () => { const seen = []; const it = t.seekWarmSteps(target, 2, Infinity); for (let r = it.next(); !r.done; r = it.next()) seen.push(r.value); return seen; };
+  const progress = () => { const seen = []; const it = t.seekWarmSteps(target); for (let r = it.next(); !r.done; r = it.next()) seen.push(r.value); return seen; };
   const check = (seen, what) => {
     assert.ok(seen.length > 5, `${what}: many steps`);
     assert.ok(seen.every(f => f >= 0 && f <= 1), `${what}: in 0 to 1`);
     assert.ok(seen.every((f, i) => i === 0 || f >= seen[i - 1]), `${what}: never back`);
     assert.ok(seen[seen.length - 1] > 0.5, `${what}: it ends well on its way`);
   };
-  t.saved = null; check(progress(), "a lead-in (several passes)");
+  t.saved = null; check(progress(), "without saved states");
   for (const _ of t.scanPart(0, 10)); // states every 10 s
   const fromState = progress(); check(fromState, "from a saved state");
   assert.ok(fromState[fromState.length - 1] > 0.9, "from a saved state it is one run, to the point");
-});
-
-test("a jump without saved states stops at the longest lead", () => {
-  const t = open("Commando.sid"), p = t.rip.parts[0], target = p.start + p.frames - 50, calls = seconds => Math.round(seconds * t.chip.clock / t.frameCycles);
-  const lead = t.seekWarm(target, 2, 3); // a lead of 2 s, then 4 s: it stops there
-  assert.ok(lead <= calls(4) && lead >= calls(2), `a lead of ${lead} calls`);
-  const defaults = t.seekWarm(target); // the 16 s that a page waits for at the most
-  assert.ok(defaults <= calls(16), `a lead of ${defaults} calls`);
-  assert.equal(t.frame, target);
 });
 
 test("the sample rate can change while a run is on its way", () => {
@@ -165,22 +152,21 @@ test("saved states: full and changed ones, their size, and a part going to anoth
   assert.throws(() => other.append(0, [], NaN, false), /not states/);
 });
 
-// a jump with a damaged saved state: the state is not used, the part is let go, and a lead-in does the jump
+// a jump with a damaged saved state: the state is not used, the part is let go, and the jump runs from the start of the part
 function damagedJump(t, k, target, hurt, what) {
-  const p = t.rip.parts[k], plain = () => JSON.stringify({ ...t.capture(), mem: 0, chip: null });
-  t.saved = null; t.seek(p.start); t.runSilent(target); const exact = [plain(), chipTrace(t.chip)];
+  const p = t.rip.parts[k];
+  t.saved = null; t.seek(p.start); t.runSilent(target); const exact = state(t);
   t.saved = null; for (const _ of t.scanPart(k, 2)); // a state every 2 s
   hurt(t.saved.states(k));
   const warn = console.warn; let warned = 0; console.warn = () => { warned++; };
-  let lead; try { lead = t.seekWarm(target, 2, Infinity); } finally { console.warn = warn; }
+  let ran; try { ran = t.seekWarm(target); } finally { console.warn = warn; }
   assert.equal(warned, 1, `${what}: a warning`);
   assert.equal(t.saved.isDone(k), false, `${what}: the part is let go`);
-  assert.ok(lead > 0 && t.frame === target, `${what}: a jump from a lead-in`);
-  assert.equal(plain(), exact[0], `${what}: the player is where a full run puts it`);
-  assert.ok(sameChip(exact[1], chipTrace(t.chip)), `${what}: and the chip sounds the same`);
+  assert.equal(ran, target - p.start, `${what}: a jump from the start of the part`);
+  assert.equal(state(t), exact, `${what}: the player and the chip are where a full run puts them`);
 }
 
-test("a saved state that cannot be trusted is not used, and the jump runs from a lead-in", () => {
+test("a saved state that cannot be trusted is not used, and the jump runs from the start of the part", () => {
   const t = open("Commando.sid"), k = 2, p = t.rip.parts[k];
   const full = p.start + 60, delta = p.start + 120; // before the second state: the first one is the closest, a full one. Then the second, a change
   const at = (states, target) => states.findLast(x => x.frame <= target);
@@ -497,23 +483,109 @@ test("the tunes seen longest ago go first when too much is kept", () => {
   trimSaved([undefined, { saved: null }, keep], keep, 1e9); // a tune that was never opened, or has no states
 });
 
-test("sameChip: envelopes one step apart are the same, two steps are not", () => {
-  const voice = (env, over = {}) => ({ env, state: 1, acc: 0, ctrl: 0x41, ...over });
-  const chip = (...v) => ({ v });
-  const base = chip(voice(100), voice(50), voice(0));
-  assert.ok(sameChip(base, chip(voice(101), voice(50), voice(0))), "one step");
-  assert.ok(!sameChip(base, chip(voice(102), voice(50), voice(0))), "two steps");
-  assert.ok(!sameChip(base, chip(voice(100), voice(50, { state: 2 }), voice(0))), "another state of the envelope");
+test("a skip leaves the oscillators and the envelopes where a run leaves them", () => {
+  let seed = 1; const rnd = n => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0, (seed >>> 8) % n);
+  const chipState = c => JSON.stringify([c.frac, c.v.map(({ rise, ...v }) => v)]); // rise is worked out again in each step
+  for (const rate of [8000, 44100, 48000, 96000, 300000]) { // at 8 kHz the noise can move twice in a step, at 300 kHz some steps have no cycle
+    const run = new SID(rate), skip = new SID(rate), kinds = { sync: 0, test: 0, noise: 0 };
+    for (let i = 0; i < 400; i++) {
+      for (let j = rnd(6); j > 0; j--) {
+        const r = rnd(21), val = rnd(256); run.write(r, val); skip.write(r, val);
+      }
+      for (const v of run.v) { if (v.ctrl & 2) kinds.sync++; if (v.ctrl & 8) kinds.test++; if (v.ctrl & 0x80) kinds.noise++; }
+      const n = 1 + rnd(1024);
+      run.advance(n); skip.skip(n);
+      assert.equal(chipState(skip), chipState(run), `rate ${rate}, stretch ${i}`);
+    }
+    assert.ok(kinds.sync && kinds.test && kinds.noise, "sync, the test bit and noise were on at times");
+  }
 });
 
-test("sameChip: the phase counts for sync and ring voices, and not for silent ones", () => {
-  const RELEASE = 2, v = (acc, over = {}) => ({ env: 100, state: 1, acc, ctrl: 0x43, ...over }); // sync bit
-  const plain = (acc) => v(acc, { ctrl: 0x41 });
-  const a = { v: [v(0), plain(0), plain(0)] };
-  assert.ok(sameChip(a, { v: [v(0x10000), plain(0), plain(0)] }), "a small difference");
-  assert.ok(!sameChip(a, { v: [v(0x800000), plain(0), plain(0)] }), "half a cycle apart");
-  assert.ok(!sameChip(a, { v: [v(0), plain(0), plain(0x800000)] }), "the voice it follows (voice 3 for voice 1)");
-  const silent = acc => v(acc, { env: 0, state: RELEASE });
-  assert.ok(sameChip({ v: [silent(0), plain(0), plain(0)] }, { v: [silent(0x800000), plain(0), plain(0)] }), "a silent voice has no phase");
-  assert.ok(sameChip({ v: [plain(0), plain(0), plain(0)] }, { v: [plain(0x800000), plain(0x400000), plain(0x123456)] }), "no sync or ring: no phase");
+// Build a minimal PSID v2 file with init at $1000 and play at $1040.
+function makePsid(initCode, playCode, { flags = 0x24 } = {}) {
+  const body = new Uint8Array(0x80);
+  body.set(initCode, 0);
+  body.set(playCode, 0x40);
+  const out = new Uint8Array(0x7C + 2 + body.length);
+  out.set([0x50, 0x53, 0x49, 0x44], 0); // PSID
+  const be16 = (off, v) => { out[off] = v >> 8; out[off + 1] = v & 0xFF; };
+  be16(4, 2);       // version
+  be16(6, 0x7C);    // data offset
+  be16(8, 0);       // load address in body
+  be16(10, 0x1000); // init
+  be16(12, 0x1040); // play
+  be16(14, 1);      // songs
+  be16(16, 1);      // start song
+  be16(0x76, flags); // PAL + 8580 by default (bits 2-3: 1 = PAL, bits 4-5: 2 = 8580)
+  out[0x7C] = 0x00; out[0x7D] = 0x10; // PRG load $1000
+  out.set(body, 0x7E);
+  return out;
+}
+
+// Helper for LDA #imm; STA $addr bytes.
+const sidWrite = (reg, val) => [0xA9, val, 0x8D, reg & 0xFF, 0xD4];
+
+test("a jump keeps OSC3 and ENV3 right for reads before the point and after it", () => {
+  // Play increments $0200 and latches the SID register into $0201 on the given call number.
+  const makeLatchTune = (sidReg, targetCall, voice3Setup) => makePsid(
+    [
+      0xA9, 0x00, 0x8D, 0x00, 0x02, // STA $0200 (call counter)
+      0x8D, 0x01, 0x02,             // STA $0201 (latched value)
+      ...sidWrite(24, 0x0F),        // volume 15
+      ...sidWrite(0, 0x00), ...sidWrite(1, 0x08), // voice 1 tone keeps the tune active
+      ...sidWrite(5, 0x00), ...sidWrite(6, 0xF0),
+      ...sidWrite(4, 0x21),
+      ...voice3Setup,
+      0x60,                         // RTS
+    ],
+    [
+      0xEE, 0x00, 0x02,             // INC $0200
+      0xAD, 0x00, 0x02,             // LDA $0200
+      0xC9, targetCall,             // CMP #targetCall
+      0xD0, 0x06,                   // BNE done
+      0xAD, sidReg, 0xD4,           // LDA $D4xx
+      0x8D, 0x01, 0x02,             // STA $0201
+      0x60,                         // done: RTS
+    ]
+  );
+
+  // Voice 3 oscillator running (sawtooth, non-zero frequency) and voice 3 envelope running (gate on, fast attack).
+  const oscSetup = [...sidWrite(14, 0x00), ...sidWrite(15, 0x10), ...sidWrite(18, 0x20)];
+  const envSetup = [...sidWrite(14, 0x00), ...sidWrite(15, 0x10), ...sidWrite(19, 0x00), ...sidWrite(20, 0xF0), ...sidWrite(18, 0x11)];
+  // An attack of 8 s: at call 220 the envelope is still on its way, so its value depends on every call before it.
+  const slowEnvSetup = [...sidWrite(14, 0x00), ...sidWrite(15, 0x10), ...sidWrite(19, 0xF0), ...sidWrite(20, 0xF0), ...sidWrite(18, 0x11)];
+
+  for (const [label, reg, callNo, setup, target = 250] of [
+    ["OSC3 on call 2 (before the lead)", 0x1B, 2, oscSetup],
+    ["ENV3 on call 2 (before the lead)", 0x1C, 2, envSetup],
+    ["OSC3 on call 220 (in the lead)", 0x1B, 220, oscSetup],
+    ["OSC3 on call 220 (after the jump)", 0x1B, 220, oscSetup, 219],
+    ["ENV3 on call 220 (after the jump)", 0x1C, 220, slowEnvSetup, 219],
+  ]) {
+    const t = new RebuiltPlayer(makeLatchTune(reg, callNo, setup), 48000);
+    const playOn = () => t.runSilent(250, { keep: true }); // past the read, when it comes after the point
+    t.saved = null; t.seek(0); t.runSilent(target); playOn();
+    const exact = t.mem[0x0201];
+    assert.ok(exact > 0, `${label}: expected a non-zero latched value, got ${exact}`);
+
+    for (const _ of t.scanPart(0, 10));
+    t.seekWarm(target); playOn();
+    assert.equal(t.mem[0x0201], exact, `${label}: cached seek matches continuous playback`);
+
+    t.saved = null; t.sliceMs = 0;
+    const progress = [];
+    const it = t.seekWarmSteps(target);
+    for (let r = it.next(); !r.done; r = it.next()) progress.push(r.value);
+    playOn();
+    assert.equal(t.mem[0x0201], exact, `${label}: uncached seek matches continuous playback`);
+    assert.ok(progress.every(v => v >= 0 && v <= 1), `${label}: progress stays in 0 to 1`);
+    assert.ok(progress.every((v, i) => i === 0 || v >= progress[i - 1]), `${label}: progress never goes back`);
+  }
+});
+
+test("a short lead does not leave out the sound just before the point", () => {
+  const t = open("Tour_De_Force.sid"), target = 500;
+  t.seek(0); t.runSilent(target); const exact = state(t);
+  t.seekWarm(target, 0); assert.equal(state(t), exact, "a jump with no lead");
+  t.seek(0); t.runSilent(target, { lead: 10 }); assert.equal(state(t), exact, "a lead without fast changes nothing");
 });
