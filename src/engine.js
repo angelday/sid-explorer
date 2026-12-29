@@ -644,6 +644,9 @@ function trimSaved(owners, keep, limit) {
   let total = (keep.saved ? keep.saved.bytes() : 0) + others.reduce((n, o) => n + o.saved.bytes(), 0);
   while (total > limit && others.length) { const o = others.shift(); total -= o.saved.bytes(); o.saved = null; }
 }
+// Seconds of sound after which the filter and the output stage hold nothing of what was before. The output stage forgets
+// a fixed share in each sample, so below 44.1 kHz it takes longer.
+const settleTime = chip => 0.6 * Math.max(1, 44100 / (chip.fs / chip.os));
 class Tune {
   constructor(bytes, sampleRate = 48000, model, clock) {
     this.sid = parseSid(bytes);
@@ -709,15 +712,16 @@ class Tune {
     const parts = this.rip.parts; let k = 0;
     frame = Math.max(parts[0].start, Math.min(frame, this.rip.total - 1));
     while (k < parts.length - 1 && parts[k + 1].start <= frame) k++;
-    const start = parts[k].start, x = this.savedState(k, frame);
+    const start = parts[k].start, x = this.savedState(k, frame); let top = 0;
+    const rising = function* (steps) { let r; while (!(r = steps.next()).done) yield top = Math.max(top, r.value); return r.value; }; // a second run does not take the progress back
     if (x) { // the scan found the state near this frame: restore the closest one before it
       this.restore(x);
-      yield* this.runSilentSteps(frame, { keep: true, fast: true });
+      yield* rising(this.runSilentSteps(frame, { keep: true, fast: true }));
       return frame - x.frame;
     }
     this.seek(start); this.left = 0; this.chip.frac = 0; // as a scan starts, so that both end the same
     const lead = Math.round(seconds * this.chip.clock / this.frameCycles); // calls, at the rate of this part
-    yield* this.runSilentSteps(frame, { keep: true, fast: true, lead });
+    yield* rising(this.runSilentSteps(frame, { keep: true, fast: true, lead }));
     return frame - start;
   }
   // everything that the player and the chip carry from one call to the next
@@ -751,7 +755,7 @@ class Tune {
     while (this.frame < end) {
       if (this.frame >= next) { saved.add(k, this.capture()); next += every; }
       if (next >= end) break; // no state is kept after the last one, and a run to the end would be for nothing
-      for (const f of this.runSilentSteps(Math.min(next, end), { keep: true, fast: true })) { saved.reach(k, this.frame); yield f; }
+      for (const f of this.runSilentSteps(Math.min(next, end), { keep: true, fast: true })) { saved.reach(k, Math.max(saved.upTo(k), this.frame)); yield f; } // a run can go back a little (see runSilentSteps)
       saved.reach(k, this.frame);
     }
     saved.finish(k); // from here on a jump can use any state of the part, and not only up to where the scan has got
@@ -761,17 +765,26 @@ class Tune {
   // runs of any length give the same chip. A new run starts at zero, unless keep is true.
   runSilent(frame, options) { for (const _ of this.runSilentSteps(frame, options)); }
   // keep: go on from the time left over by the last run. fast: leave out the output stage, except for the last
-  // 0.6 s before the frame (see SID.advance). lead: with fast, leave out the filter too, except for this many calls
+  // settleTime() seconds before the frame (see SID.advance). lead: with fast, leave out the filter too, except for this many calls
   // before the frame (see SID.skip).
+  // How many calls the last settleTime() seconds take is worked out from the average call. A tune on the CIA timer can make its
+  // calls shorter near the frame, so for such a tune the run keeps marks on the way. When the end was too short,
+  // it goes back to a mark that is far enough, and runs from there in full.
   *runSilentSteps(frame, { keep = false, fast = false, lead = Infinity } = {}) {
     let t0 = performance.now();
     const chip = this.chip, buf = new Float32Array(1024);
     if (!keep) { this.left = 0; chip.frac = 0; }
     let left = this.left || 0;
-    const warm = Math.round(0.6 * chip.clock / this.frameCycles), from = this.frame; // calls
+    const settle = settleTime(chip), warm = Math.round(settle * chip.clock / this.frameCycles), from = this.frame; // calls
+    let time = 0, full = 0, marks = []; // seconds, seconds of them in full, and the last two marks, at least settle apart
     while (this.frame < frame) {
       const light = fast && frame - this.frame > warm, skip = light && frame - this.frame > lead, sr = chip.fs / chip.os; // the rate can change while a page starts its audio
-      this.step(); left += sr * (this.nextCycles || this.frameCycles) / chip.clock;
+      if (light && this.cia && !(marks.length && time - marks[marks.length - 1].time < settle)) {
+        this.left = left; marks.push({ time, state: this.capture() }); if (marks.length > 2) marks.shift();
+      }
+      this.step();
+      const cycles = this.nextCycles || this.frameCycles; left += sr * cycles / chip.clock;
+      time += cycles / chip.clock; if (!light) full += cycles / chip.clock;
       while (left > 0) {
         const m = Math.min(buf.length, Math.max(1, Math.ceil(left)));
         if (skip) chip.skip(m); else if (light) chip.advance(m); else chip.render(buf, 0, m);
@@ -780,6 +793,11 @@ class Tune {
       if (performance.now() - t0 >= this.sliceMs) { this.left = left; yield (this.frame - from) / Math.max(1, frame - from); t0 = performance.now(); }
     }
     this.left = left;
+    if (marks.length && full < settle) {
+      const mark = marks.findLast(m => time - m.time >= settle) || marks[0]; // the first mark is the start of the run
+      this.restore(mark.state);
+      yield* this.runSilentSteps(frame, { keep: true });
+    }
   }
   pattern(ptr) {
     let p = this.patCache.get(ptr);

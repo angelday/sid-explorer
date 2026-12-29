@@ -502,7 +502,7 @@ test("a skip leaves the oscillators and the envelopes where a run leaves them", 
 });
 
 // Build a minimal PSID v2 file with init at $1000 and play at $1040.
-function makePsid(initCode, playCode, { flags = 0x24 } = {}) {
+function makePsid(initCode, playCode, { flags = 0x24, speed = 0 } = {}) {
   const body = new Uint8Array(0x80);
   body.set(initCode, 0);
   body.set(playCode, 0x40);
@@ -516,6 +516,7 @@ function makePsid(initCode, playCode, { flags = 0x24 } = {}) {
   be16(12, 0x1040); // play
   be16(14, 1);      // songs
   be16(16, 1);      // start song
+  be16(0x14, speed); // bit 0: the song runs on the CIA timer
   be16(0x76, flags); // PAL + 8580 by default (bits 2-3: 1 = PAL, bits 4-5: 2 = 8580)
   out[0x7C] = 0x00; out[0x7D] = 0x10; // PRG load $1000
   out.set(body, 0x7E);
@@ -580,6 +581,43 @@ test("a jump keeps OSC3 and ENV3 right for reads before the point and after it",
     assert.equal(t.mem[0x0201], exact, `${label}: uncached seek matches continuous playback`);
     assert.ok(progress.every(v => v >= 0 && v <= 1), `${label}: progress stays in 0 to 1`);
     assert.ok(progress.every((v, i) => i === 0 || v >= progress[i - 1]), `${label}: progress never goes back`);
+  }
+});
+
+test("a tune that makes its calls shorter near the point still gives the filter and the output time to settle", () => {
+  // A held voice with a constant output. The calls are 61,442 cycles apart, and calls 32 to 63 only 1,026.
+  const timed = makePsid(
+    [
+      0xA9, 0x00, 0x8D, 0x00, 0x02,                 // STA $0200 (call counter)
+      0xA9, 0x01, 0x8D, 0x04, 0xDC,                 // timer, low byte
+      0xA9, 0xF0, 0x8D, 0x05, 0xDC,                 // timer, high byte
+      ...sidWrite(24, 0x0F),
+      ...sidWrite(5, 0x00), ...sidWrite(6, 0xF0),
+      ...sidWrite(4, 0x21),                         // sawtooth at frequency 0, gate on
+      0x60,
+    ],
+    [
+      0xEE, 0x00, 0x02,                             // INC $0200
+      0xAD, 0x00, 0x02, 0x29, 0x20,                 // LDA $0200, AND #$20
+      0xF0, 0x04, 0xA9, 0x04, 0xD0, 0x02,           // the high byte is $04 for calls 32 to 63
+      0xA9, 0xF0,                                   // and $F0 for the others
+      0x8D, 0x05, 0xDC, 0x60,
+    ],
+    { speed: 1 }
+  );
+  for (const rate of [48000, 8000]) { // at 8 kHz the output stage takes longer to settle
+    const t = new RebuiltPlayer(timed, rate);
+    const sound = () => { const out = new Float32Array(256); t.step(); t.chip.render(out, 0, out.length); return out; };
+    const same = (a, b, what) => assert.ok(a.every((x, i) => Math.abs(x - b[i]) < 1e-9), `${what}, ${rate} Hz: first samples ${b[0]}, a full run has ${a[0]}`);
+    for (const mute of [0]) for (const target of [45, 62]) {
+      t.chip.mute = mute;
+      t.saved = null; t.seek(0); t.runSilent(target); const exact = sound();
+      t.seekWarm(target); same(exact, sound(), `no saved states, mute ${mute}, frame ${target}`);
+      for (const seconds of [10, 1]) { // 10 s: only the state at frame 0 is near. 1 s: there is one closer to the point
+        t.chip.mute = 0; for (const _ of t.scanPart(0, seconds)); t.chip.mute = mute;
+        t.seekWarm(target); same(exact, sound(), `a state every ${seconds} s, mute ${mute}, frame ${target}`);
+      }
+    }
   }
 });
 
