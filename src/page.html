@@ -84,9 +84,9 @@ button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .grid-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-bottom:10px}
 .grid-tools button{min-height:32px}
 #feilTiming{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
-main{flex:1 1 auto;display:flex;min-height:0}
+main{flex:1 1 auto;display:flex;min-height:380px}
 main.jm{flex:1 0 auto}
-.tracker{flex:1 1 auto;min-height:380px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative}
+.tracker{flex:1 1 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative}
 .voice{display:flex;flex-direction:column;background:var(--panel);border-radius:4px;min-height:0;overflow:hidden}
 .vh{padding:8px 10px 6px;background:var(--lane);height:64px;display:flex;flex-direction:column;justify-content:space-between}
 .vt{display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
@@ -270,7 +270,7 @@ footer span{white-space:nowrap}
     <div class="jview">
       <div class="pane"><div class="cv"><canvas id="scope"></canvas></div><div class="cap"><span>Output, what you hear</span></div></div>
       <div class="pane"><div class="cv"><canvas id="trace"></canvas></div>
-        <div class="cap"><span class="long">Last 3 s, one column per frame:</span><span><i class="sw" style="background:var(--wtri)"></i>Triangle</span><span><i class="sw" style="background:var(--wsaw)"></i>Saw</span><span><i class="sw" style="background:var(--wpul)"></i>Pulse</span><span><i class="sw" style="background:var(--wnoi)"></i>Noise</span><span><i class="sw" style="background:#fff"></i>Mixed</span><span><i class="sw" style="background:#a39bec;opacity:.6"></i>Envelope</span><span><i class="sw" style="background:#9ad284"></i>Gate</span></div></div>
+        <div class="cap"><span class="long">Last 3 s, one column per frame:</span><span><i class="sw" style="background:var(--wtri)"></i>Triangle</span><span><i class="sw" style="background:var(--wsaw)"></i>Saw</span><span><i class="sw" style="background:var(--wpul)"></i>Pulse</span><span><i class="sw" style="background:var(--wnoi)"></i>Noise</span><span><i class="sw" style="background:#fff"></i>Mixed</span><span><i class="sw" style="background:#fff;opacity:.7"></i>Envelope</span><span><i class="sw" style="background:var(--play)"></i>Gate</span></div></div>
     </div>
     <div class="setup" id="setup" hidden>
       <div class="what" id="sWhat"></div>
@@ -1236,7 +1236,7 @@ const scopeQ = [];
 function scopeSamples(now, len) {
   if (!ctx || !scopeQ.length) return null;
   const sr = ctx.sampleRate; let e = scopeQ.length - 1;
-  while (e > 0 && scopeQ[e].t > now) e--;
+  while (e > 0 && (now - scopeQ[e].t) * sr < 1) e--; // the last buffer with something heard by now
   let pos = Math.min(scopeQ[e].d.length, Math.floor((now - scopeQ[e].t) * sr));
   if (pos <= 0) return null;
   const out = new Float32Array(len); let w = len;
@@ -1298,7 +1298,8 @@ function makeNode() {
       }
     } catch (err) { out.fill(0, i); $("err").textContent = err.message; }
     if (queue.length > 400) queue.splice(0, queue.length - 400);
-    scopeQ.push({ t: t0, d: out.slice() }); if (scopeQ.length > 12) scopeQ.shift();
+    // three seconds of sound: the oscilloscope looks back by the delay of the audio output, which is long on Bluetooth
+    scopeQ.push({ t: t0, d: out.slice() }); while (scopeQ.length * n > 3 * sr) scopeQ.shift();
   };
   node.connect(ctx.destination);
 }
