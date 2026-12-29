@@ -1346,12 +1346,15 @@ const jump = {
     el.style.setProperty("--prog", "0%"); el.classList.add("seeking"); document.body.classList.add("seeking");
     try {
       await nextFrame();
-      const steps = player.seekWarmSteps(frame);
+      let steps = player.seekWarmSteps(frame), mute = player.chip.mute, done = 0;
       for (;;) {
         if (job.cancelled) break;
+        // Solo changed on the way: the filter still holds the voices that are muted now, so the jump starts again
+        if (player.chip.mute !== mute) { mute = player.chip.mute; steps = player.seekWarmSteps(frame); }
         const step = steps.next();
         if (step.done) break;
-        el.style.setProperty("--prog", (100 * step.value).toFixed(1) + "%"); // the share of the work that is done
+        done = Math.max(done, step.value); // the share of the work that is done: a new start does not take it back
+        el.style.setProperty("--prog", (100 * done).toFixed(1) + "%");
         await new Promise(r => setTimeout(r)); // the page takes its events here
       }
       if (!job.cancelled) arrive();

@@ -1,17 +1,17 @@
 const path = require("path"), here = f => path.join(__dirname, "..", f);
-// Tests the pause-cancel behavior of jump.run/jump.cancel/toggle in src/page.html with a mocked AudioContext.
+// Tests the pause-cancel behavior of jump.run/jump.cancel/toggle, and a Solo click during a jump, in src/page.html with a mocked AudioContext.
 const { test } = require("node:test"), assert = require("node:assert"), fs = require("fs"), vm = require("vm");
 
-function loadPage() {
+function loadPage(tune = "Commando.sid") {
   const html = fs.readFileSync(here("src/page.html"), "utf8");
   const engine = fs.readFileSync(here("src/engine.js"), "utf8");
   const rebuild = fs.readFileSync(here("src/rebuild.js"), "utf8");
-  const commandoB64 = fs.readFileSync(here("tunes/Commando.sid")).toString("base64");
+  const tuneB64 = fs.readFileSync(here("tunes/" + tune)).toString("base64");
 
   const scripts = [...html.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g)];
   let mainScript = scripts[scripts.length - 1][1];
-  // Inject Commando.sid for all built-in placeholders so startup stays fast and self-contained.
-  mainScript = mainScript.replace(/__SID_[A-Z_]+__/g, commandoB64);
+  // Inject the one tune for all built-in placeholders so startup stays fast and self-contained.
+  mainScript = mainScript.replace(/__SID_[A-Z_]+__/g, tuneB64);
   // Prevent auto-opening the intro dialog or switching default tune at load time.
   mainScript = mainScript.replace("startDefault();\nshowIntro(true);", "");
   mainScript = mainScript.replace("const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));", "const nextFrame = () => new Promise(r => setTimeout(r, 0));");
@@ -29,6 +29,7 @@ globalThis.__page = {
   toggle,
   loop,
   seek,
+  setSolo,
   setSeg() { return segs[0]; },
 };
 }`);
@@ -190,3 +191,32 @@ for (const late of [0, 0.021]) for (const elapsed of [0, 0.5]) {
     if (late) { page.loop(); assert.equal(page.cur.frame, 2, "the frame that was due comes on screen when the song goes on"); }
   });
 }
+
+test("Solo during a jump: the first audio is that of a jump with the final Solo throughout", async () => {
+  // Tour De Force has voices through the filter. The tune runs from the start of the part, and from a saved state.
+  const target = 320; // between two saved states (one every 50 calls), so that a jump has calls to run
+  const jumpWith = async ({ at, before = -1, after, scanned }) => { // at: the frame after which Solo is clicked (none: before the jump)
+    const page = loadPage("Tour_De_Force.sid").__page, player = page.player;
+    page.seek(0); await page.toggle();
+    if (scanned) { for (const _ of player.scanPart(0, 1)) if (player.saved.upTo(0) > target) break; } else player.saved = null; // no need to scan beyond the point
+    if (before >= 0) page.setSolo(before);
+    let clicks = 0;
+    const click = () => { page.setSolo(after < 0 ? before : after); clicks++; }; // a click on the voice that is soloed turns Solo off
+    if (at === undefined) click();
+    else { // the page takes its events after each of the last calls
+      const step = player.step;
+      player.step = function () { step.call(this); this.sliceMs = this.frame >= target - 2 ? 0 : 8; if (!clicks && this.frame === at) click(); };
+    }
+    await page.jump.run(page.setSeg(), target, 50);
+    assert.equal(clicks, 1); assert.equal(player.frame, target);
+    return fireAudio(page, 2048, 0);
+  };
+  for (const scanned of [false, true]) for (const [before, after] of [[-1, 0], [-1, 1], [-1, 2], [0, 1], [1, -1]]) {
+    const want = await jumpWith({ before, after, scanned });
+    for (const at of [target - 1, target]) {
+      const got = await jumpWith({ at, before, after, scanned });
+      const diff = got.reduce((m, x, i) => Math.max(m, Math.abs(x - want[i])), 0);
+      assert.ok(diff < 1e-9, `solo ${before} to ${after} at frame ${at}, ${scanned ? "from a saved state" : "no saved states"}: a difference of ${diff}`);
+    }
+  }
+});
