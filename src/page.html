@@ -78,7 +78,8 @@ button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .seg{position:relative;height:30px;border:0;padding:0;background:var(--edge);border-radius:3px;overflow:hidden;cursor:pointer;color:var(--ink);font:600 13px "IBM Plex Mono",monospace;min-width:5px;--p:0%}
 .seg span{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
 .seg:hover{background:#383838}
-.seg.cur{background:linear-gradient(90deg,var(--play) var(--p),var(--panel) var(--p))}
+/* the playing part: played, then where a jump starts from a saved state at once (the playhead's orange, faint: a hue the idle parts do not have), then the rest */
+.seg.cur{--have:color-mix(in srgb,var(--play) 14%,var(--panel));background:linear-gradient(90deg,var(--play) var(--p),var(--have) var(--p) var(--ready,0%),var(--panel) var(--ready,0%))}
 .seg.cur span{color:transparent;background:linear-gradient(90deg,var(--playink) var(--p),#fff var(--p));-webkit-background-clip:text;background-clip:text}
 .grid-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-bottom:10px}
 .grid-tools button{min-height:32px}
@@ -104,6 +105,13 @@ main.jm{flex:1 0 auto}
 .sbh button{margin-left:auto;border:0;background:var(--edge);color:var(--ink);font:600 13px "IBM Plex Mono",monospace;border-radius:4px;padding:4px 10px;min-height:32px;cursor:pointer}
 .sbh button:hover{background:var(--play);color:var(--playink)}
 .solobar canvas{display:block;width:100%;height:84px}
+body.seeking,body.seeking *{cursor:progress}
+.seg.seeking::after{content:"";position:absolute;top:0;bottom:0;left:var(--from);width:var(--span);background:linear-gradient(var(--dir,90deg),color-mix(in srgb,var(--play) 50%,transparent) var(--prog,0%),color-mix(in srgb,var(--play) 26%,transparent) var(--prog,0%));pointer-events:none}
+.seg.seeking span{z-index:1}
+#segtip{position:fixed;z-index:15;transform:translate(-50%,-50%);padding:3px 7px;border-radius:4px;background:var(--panel);color:var(--play);font:600 12px "IBM Plex Mono",monospace;letter-spacing:.08em;pointer-events:none;white-space:nowrap;box-shadow:0 -8px 24px rgba(0,0,0,.6)}
+.seg.cur:hover::before{content:"";position:absolute;top:0;bottom:0;left:var(--h,-1px);width:1px;background:var(--hc,var(--play));pointer-events:none;z-index:2}
+.seg.cur.seeking{background:linear-gradient(90deg,var(--play) var(--from),var(--have) var(--from) var(--ready,0%),var(--panel) var(--ready,0%))}
+.seg.cur.seeking span{background:linear-gradient(90deg,var(--playink) var(--from),#fff var(--from));-webkit-background-clip:text;background-clip:text}
 .busy{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.86);opacity:0;transition:opacity .18s ease-out}
 .busy.on{opacity:1}
 .busy.first{background:var(--bg);transition:none}
@@ -291,13 +299,14 @@ footer span{white-space:nowrap}
   </div>
 </div></dialog>
 <footer class="wrap"><div id="foot" style="display:contents"></div><span id="err" role="status"></span></footer>
+<div id="segtip" hidden></div>
 <div id="drop" hidden><div>Drop a .sid file to open it<small>It gets the tune's own patterns when a reader knows its player, rows rebuilt from the chip when not</small></div></div>
 
 <!--COMPILED-->
-<script>
+<script data-engine>
 /*ENGINE*/
 </script>
-<script>
+<script data-engine>
 /*REBUILD*/
 </script>
 <script>
@@ -362,10 +371,162 @@ function openCompiled(t, sr) {
   if (!el || typeof RebuiltPlayer === "undefined") return null;
   try { return new RebuiltPlayer(bytesOf(t), sr, true).load(JSON.parse(el.textContent)); } catch (e) { return null; } // read it instead
 }
+// Preload: a worker, a thread of its own, reads the tune again, runs it silently and keeps its state every
+// 10 s. The page does none of that work. A jump then starts from the closest saved state of its part, and the
+// run to the point stays short. A jump uses the states up to where the scan of its part has got, and beyond that it runs from the start of the part. Only the tune on screen gets a
+// worker: a new tune stops the one before.
+let preloading = null;
+const WORKER = `
+let t = null, init = null, paused = true, queue = [], busy = false, it = null, cur = -1, curGen, lastPost = 0;
+onmessage = ({ data }) => {
+  if (data.bytes) init = data;
+  else if ("paused" in data) paused = data.paused;
+  else if (Number.isInteger(data.scan)) { // the newest request goes first; gen says which scan of the song it is
+    queue = queue.filter(([k]) => k !== data.scan); // a new scan of a song takes the place of the ones before it
+    if (cur === data.scan) it = null; // and of the one that runs: its pieces would be thrown away
+    queue.push([data.scan, data.gen]);
+  }
+  else return postMessage({ failed: "a request that is not known" });
+  if (!busy) { busy = true; setTimeout(tick, 0); }
+};
+function open() { // the tune is read when the work starts, not while paused
+  const { bytes, sr, rip } = init;
+  // A tune that a reader knows opens at once. Any other comes as what the page found in it (rip): the worker
+  // never reads one again, which takes seconds and cannot be stopped.
+  t = rip ? new RebuiltPlayer(bytes, sr, true).load(JSON.parse(rip)) : readerFor(bytes, sr);
+}
+// the work goes in slices of 20 ms, so that a new message gets in between
+function tick() {
+  if (paused || !it && !queue.length) { busy = false; return; }
+  try {
+    if (!t) open();
+    if (!it) {
+      [cur, curGen] = queue.pop();
+      if (!(cur >= 0 && cur < t.rip.parts.length)) throw new Error("there is no song " + cur);
+      it = t.scanPart(cur);
+    }
+    let finished = false;
+    for (const t0 = performance.now(); performance.now() - t0 < 20 && !finished;) finished = it.next().done;
+    // The page gets what is new about every 200 ms, and keeps it: the worker lets the states go.
+    if (finished || performance.now() - lastPost >= (init.postEvery ?? 200)) {
+      const { states, upTo, done, buffers } = t.saved.takeNew(cur);
+      postMessage({ part: cur, gen: curGen, states, upTo, done }, buffers);
+      lastPost = performance.now();
+    }
+    if (finished) it = null;
+  } catch (e) { // report it, and go on with the next request (none can be done when the tune did not open)
+    it = null; if (!t) queue = [];
+    postMessage({ failed: String(e) });
+  }
+  setTimeout(tick, 0);
+}`;
+// The workers scan the songs they are asked for: the one that plays, and any one you go on to. There are at most two: a
+// song that you go on to is scanned by a second worker while the first finishes its song. The workers of the song that plays
+// and of the song played just before it keep scanning, and a third song takes the place of the worker that was played longest
+// ago (see ScanPool). A worker starts when a song is first wanted and stops when it has no song left. All of them stop while
+// the music is paused or the tab is hidden. Their saved states stay with the tune when you leave it, and the states of the
+// tunes you saw longest ago go when they take too much memory.
+const rateNow = () => ctx ? ctx.sampleRate : 48000;
+const SAVED_LIMIT = 96e6; // bytes, over all tunes
+const WORKER_LIMIT = 2;
+let preloadTimer = 0;
+function stopPreload() {
+  clearTimeout(preloadTimer);
+  if (preloading) { preloading.pool?.stopAll(); if (preloading.url) URL.revokeObjectURL(preloading.url); }
+  preloading = null;
+}
+function preload(i) {
+  stopPreload();
+  if (i !== ti || typeof Worker === "undefined") return;
+  const owner = players[i], t = TUNES[i], sr = rateNow();
+  if (!owner.saved || owner.saved.rate !== sr) { owner.saved = new SavedStates(owner.rip.parts.length, sr); owner.saved.onChange = showReady; showReady(); }
+  owner.savedUsed = Date.now(); trimSaved(players, owner, SAVED_LIMIT);
+  const job = preloading = { pool: null, url: null, rip: undefined };
+  const fail = why => { if (preloading === job) { console.warn("No saved states for jumps:", why); owner.saved = null; stopPreload(); showReady(); } }; // jumps run from the start of the part
+  const spawn = () => { // a worker for the pool, or null
+    let worker;
+    try {
+      if (!job.url) {
+        const src = [...document.querySelectorAll("script[data-engine]")].map(e => e.textContent).join("\n") + WORKER;
+        job.url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+      }
+      worker = new Worker(job.url);
+    } catch (e) { fail(e); return null; }
+    const rec = { worker, send: m => worker.postMessage(m), stop: () => worker.terminate() };
+    worker.onmessage = ({ data }) => {
+      if (preloading !== job || !owner.saved || !job.pool.workers.includes(rec)) return;
+      if (data.failed) fail(data.failed);
+      else if (Array.isArray(data.states) && owner.saved.has(data.part)) {
+        if (data.done) job.pool.finished(rec, data.part, data.gen); // no song left: the worker stops, whatever became of the scan
+        if (!owner.saved.isCurrent(data.part, data.gen)) return; // from a scan that was let go
+        try { owner.saved.append(data.part, data.states, data.upTo, data.done); } catch (e) { return fail(e.message); }
+        trimSaved(players, owner, SAVED_LIMIT);
+      }
+    };
+    worker.onerror = e => fail(e.message);
+    worker.onmessageerror = () => fail("a message that could not be read");
+    worker.postMessage({ paused: document.hidden || !playing }); // before the tune, so that a paused page does not read it
+    if (job.rip === undefined) job.rip = owner.rebuilt ? JSON.stringify(owner.compiled()) : null;
+    worker.postMessage({ bytes: bytesOf(t).slice(), sr, rip: job.rip });
+    return rec;
+  };
+  job.pool = new ScanPool(owner.saved, spawn, WORKER_LIMIT);
+  job.want = k => { if (preloading === job) job.pool.want(k); }; // the song k plays or was asked for
+  job.want(owner.part());
+}
+// the workers work while the music plays and the tab shows
+function syncPreload() { if (preloading?.pool) for (const rec of preloading.pool.workers) rec.send({ paused: document.hidden || !playing }); }
+document.addEventListener("visibilitychange", syncPreload);
+// ---- the tune bar: a line under the cursor shows where a click on the playing part jumps to, and a box on the
+// line of the Tunes heading shows the time there
+const frameAt = (p, x, width) => Math.min(p.frames - 1, Math.max(0, Math.floor(p.frames * x / width))); // a point on a part, in calls
+function showTime(el, ev) {
+  const r = el.getBoundingClientRect(), x = Math.min(r.width, Math.max(0, ev.clientX - r.left)), tip = $("segtip");
+  el.style.setProperty("--h", Math.floor(x) + "px");
+  // behind the playhead (a jump back) the line lies on the orange bar, so it takes the colour of the bar that has not played
+  // (while a jump works, the solid bar stops at --from, and the stretch up to the playhead has the jump's tint over the dark part)
+  const solid = parseFloat(el.style.getPropertyValue(el.classList.contains("seeking") ? "--from" : "--p")) || 0;
+  el.style.setProperty("--hc", x < solid / 100 * r.width ? "var(--panel)" : "var(--play)");
+  if (!el.classList.contains("cur") || !r.width) { tip.hidden = true; return; } // also while a jump works: a click picks a new point
+  tip.textContent = mmss(frameAt(parts[+el.dataset.k], x, r.width));
+  tip.hidden = false; // placed after it shows, so its width is known
+  const half = tip.offsetWidth / 2, left = segs[0].getBoundingClientRect().left, right = segs[segs.length - 1].getBoundingClientRect().right;
+  tip.style.left = Math.max(left + half, Math.min(right - half, r.left + x)) + "px"; // the box stays within the bar
+  const word = document.createRange(); word.selectNodeContents($("tunesHead").firstChild); // the word itself: the heading has padding below it
+  const line = word.getBoundingClientRect(); tip.style.top = (line.top + line.height / 2) + "px";
+}
+// A click on the part that plays goes to the point you clicked, with the work in steps (see seekWarm). A click on
+// another part starts it at its first note, where a song starts, and so does a key press, which has no point.
+// A click while a jump works stops it first.
+async function clickPart(el, ev) {
+  jump.cancel();
+  $("segtip").hidden = true;
+  const k = +el.dataset.k, r = el.getBoundingClientRect();
+  if (ev.detail === 0 || !r.width || k !== (cur ? cur.part : player.part())) return seek(firstNote(k));
+  const x = ev.clientX - r.left;
+  await jump.run(el, parts[k].start + frameAt(parts[k], x, r.width), Math.min(100, Math.max(0, 100 * x / r.width)));
+}
+// How far the saved states of each part go, as a share of the part. The playing part shows it, as the part of its bar
+// where a jump starts from a saved state at once.
+function showReady() {
+  if (!segs) return;
+  segs.forEach((el, k) => {
+    const share = player.saved && parts[k] ? player.saved.progress(k, parts[k].start, parts[k].frames) : 0;
+    el.style.setProperty("--ready", (100 * share).toFixed(1) + "%");
+  });
+}
+function wireTuneBar() {
+  for (const el of segs) {
+    el.addEventListener("pointermove", ev => showTime(el, ev));
+    el.addEventListener("pointerleave", () => { $("segtip").hidden = true; });
+    el.addEventListener("click", ev => clickPart(el, ev));
+  }
+}
 function loadTune(i) {
-  if (!players[i]) { const sr = ctx ? ctx.sampleRate : 48000; players[i] = openCompiled(TUNES[i], sr) || openTune(bytesOf(TUNES[i]), sr); } // the first tune, read at once
+  if (!players[i]) { const sr = rateNow(); players[i] = openCompiled(TUNES[i], sr) || openTune(bytesOf(TUNES[i]), sr); } // the first tune, read at once
   ti = i; player = players[i]; if (ctx) player.chip.setRate(ctx.sampleRate);
   parts = player.rip.parts; total = player.rip.total;
+  stopPreload(); preloadTimer = setTimeout(() => preload(i), 500); // after the tune is on screen and its first rows have played
   const t = TUNES[i];
   $("title").textContent = t.title;
   $("tunes").value = String(i);
@@ -375,9 +536,7 @@ function loadTune(i) {
   $("timeline").innerHTML = parts.map((p, k) =>
     `<button class="seg" style="flex:${p.frames} 1 0" data-k="${k}" title="${trackTitle(k) || player.partName + " " + (k + 1)}${where(p)} · ${mmss(p.frames)}"><span>${k + 1}</span></button>`).join("");
   segs = [...document.querySelectorAll(".seg")];
-  segs.forEach(el => el.addEventListener("click", ev => {
-    seek(firstNote(+el.dataset.k)); // a song starts at its first note, wherever on it you click
-  }));
+  wireTuneBar(); showReady();
   lastPart = -1; drawn = []; drawnTimeRow = null; hist = []; songFrame = 0;
   applySolo();
 }
@@ -621,7 +780,7 @@ function drawVoice(k, j, v) {
 function drawSong(s) {
   const k = s.part, p = parts[k];
   if (k !== lastPart) {
-    lastPart = k; drawn = [];
+    lastPart = k; drawn = []; $("segtip").hidden = true; if (preloading?.want) preloading.want(k); // the song that plays is scanned next
     const fx = !p.voices.length;
     $("fxnote").hidden = !fx;
     if (fx) $("fxnote").innerHTML = `<b>${player.partName} ${k + 1} has no patterns.</b> It is a 2-second hand-coded effect at $${hex(p.play, 4)} that writes the SID registers straight from tables, so only the meters above move.`;
@@ -692,7 +851,7 @@ function markKeys() {
 }
 function startSound() {
   ensureAudio();
-  if (!playing) { ctx.resume().catch(() => {}); playing = true; setIcon(); }
+  if (!playing) { ctx.resume().catch(() => {}); playing = true; setIcon(); syncPreload(); }
 }
 function sound(note, legato) {
   startSound();
@@ -701,6 +860,7 @@ function sound(note, legato) {
   player.jamNoteOn(jv, note, jIns, legato); sounding = note; markKeys();
 }
 function press(src, s) {
+  if (jump.active) return; // the player is on its way to a point
   const note = oct * 12 + s;
   if (note < 1 || note > 95 || held.some(h => h.src === src)) return;
   const legato = held.length > 0 && $("jLeg").checked;
@@ -742,6 +902,7 @@ function pickIns(ins, keepVoice) {
   adsr = [0, 0]; renderJamControls();
 }
 function jamPart(k) {
+  jump.cancel();
   releaseAll();
   jk = k; player.jamStart(k); player.jam.bypass = $("jByp").checked;
   usage = player.usage(k); hist = []; lastRec = -1; queue = []; toNext = 0;
@@ -1122,7 +1283,7 @@ function makeNode() {
   node.onaudioprocess = e => {
     const out = e.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
     const t0 = e.playbackTime || ctx.currentTime + n / sr;
-    if (busy) { out.fill(0); return; }
+    if (busy || jump.active || !playing) { out.fill(0); return; } // a jump is moving the player, or the song is paused
     let i = 0;
     try {
       while (i < n) {
@@ -1146,6 +1307,7 @@ function ensureAudio() {
   if (ctx) return;
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC(); player.chip.setRate(ctx.sampleRate); makeNode();
+  if (player.saved && player.saved.rate !== ctx.sampleRate) { player.saved = null; showReady(); preload(ti); } // saved states are for one sample rate
 }
 // where a song's music starts: the first call whose row on screen holds a note (Synth Sample's songs open with
 // a second of setup); a part with no patterns starts at its start. Found once per part.
@@ -1166,8 +1328,64 @@ function firstNote(k) {
   }
   return known[k] = at;
 }
-function seek(frame) {
-  player.seek(frame); queue = []; toNext = 0;
+// A jump to a point in the playing part, and the one owner of its state. It works in steps of about 8 ms, with the
+// page free between them, so a click or a key can stop it. A stop puts the player back where it was. While it
+// works, the audio is silent, the screen stays where it is and the player is not used by anything else.
+const jump = {
+  current: null, // { cancelled, before, toNext, queue, t0, el }: before, toNext and queue are put back when the jump is stopped, t0 is when it started
+  get active() { return this.current !== null; },
+  // to: where on the part, in percent, the point is. The screen shows the highlight before the work starts.
+  async run(el, frame, to) {
+    this.cancel();
+    const from = el.classList.contains("cur") ? parseFloat(el.style.getPropertyValue("--p")) || 0 : 0;
+    el.style.setProperty("--from", Math.min(from, to).toFixed(2) + "%"); el.style.setProperty("--span", Math.abs(to - from).toFixed(2) + "%");
+    el.style.setProperty("--dir", to < from ? "270deg" : "90deg"); // the progress goes the way of the jump: from the playhead to the point
+    const tune = ti, job = this.current = {
+      cancelled: false, before: player.capture(), toNext, queue: queue.slice(), t0: ctx ? ctx.currentTime : 0, el,
+    };
+    queue = []; toNext = 0; // the screen does not follow the audio that was made before the click
+    el.style.setProperty("--prog", "0%"); el.classList.add("seeking"); document.body.classList.add("seeking");
+    try {
+      await nextFrame();
+      let steps = player.seekWarmSteps(frame), mute = player.chip.mute, done = 0;
+      for (;;) {
+        if (job.cancelled) break;
+        // Solo changed on the way: the filter still holds the voices that are muted now, so the jump starts again
+        if (player.chip.mute !== mute) { mute = player.chip.mute; steps = player.seekWarmSteps(frame); }
+        const step = steps.next();
+        if (step.done) break;
+        done = Math.max(done, step.value); // the share of the work that is done: a new start does not take it back
+        el.style.setProperty("--prog", (100 * done).toFixed(1) + "%");
+        await new Promise(r => setTimeout(r)); // the page takes its events here
+      }
+      if (!job.cancelled) arrive();
+    } catch (e) {
+      this.cancel(job);
+      $("err").textContent = "The jump failed: " + e.message;
+    } finally { // a jump can let go of a damaged part: the song that plays is scanned again (not for another tune)
+      this.end(job);
+      if (ti === tune && cur && preloading?.want) preloading.want(cur.part);
+    }
+  },
+  cancel(job = this.current) { // it returns whether there was a jump to cancel
+    if (!job || job !== this.current) return false;
+    job.cancelled = true;
+    player.restore(job.before);
+    toNext = job.toNext;
+    const shift = ctx ? Math.max(0, ctx.currentTime - job.t0) : 0;
+    queue = job.queue.map(q => ({ t: q.t + shift, s: q.s }));
+    this.end(job);
+    return true;
+  },
+  end(job) { // not the end of a newer jump
+    if (this.current !== job) return;
+    this.current = null; job.el.classList.remove("seeking"); document.body.classList.remove("seeking");
+  },
+};
+function seek(frame) { jump.cancel(); player.seek(frame); arrive(); } // a jump to another place stops the one that works
+// the player is at its new place: the screen and the audio follow
+function arrive() {
+  queue = []; toNext = 0;
   // A new node starts in step with the audio clock. In Firefox, the time stamps of the old node run
   // further ahead of the clock each time the main thread is blocked, and the rows wait until the clock
   // reaches them. The new node also drops the audio of the old song that the old node still holds.
@@ -1180,15 +1398,18 @@ function setIcon() {
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
 }
 async function toggle() {
+  if (jump.active && !playing) return; // the player is on its way to a point: the song starts when the jump is done
   try {
     ensureAudio();
     // the new state counts at once: a Space pressed before the audio has caught up (say while a tune is read) toggles it back
-    if (playing) { playing = false; setIcon(); releaseAll(); await ctx.suspend(); }
+    if (playing) { // stopping the song stops a jump, and the screen and the audio stay where they were
+      playing = false; jump.cancel(); setIcon(); syncPreload(); releaseAll(); await ctx.suspend();
+    }
     else {
       if (stepped) { stepped = false; makeNode(); } // play from the row on screen, not the audio made before the pause
-      playing = true; setIcon(); await ctx.resume();
+      playing = true; setIcon(); syncPreload(); await ctx.resume();
     }
-  } catch (e) { $("err").textContent = "Audio could not start: " + e.message; playing = false; }
+  } catch (e) { $("err").textContent = "Audio could not start: " + e.message; playing = false; syncPreload(); }
   setIcon(); if (cur) drawFoot(cur);
 }
 
@@ -1246,6 +1467,7 @@ $("play").addEventListener("click", toggle);
 let songFrame = 0;
 function setMode(m) {
   if (m === mode) return;
+  jump.cancel();
   releaseAll();
   mode = m;
   setPeek(-1); $("peekTog").hidden = m === "jam"; // the keyboard on hover belongs to the song view
@@ -1271,13 +1493,13 @@ let busy = false;
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 async function readTune(i) {
   const t = TUNES[i], el = $("busy");
-  const compiled = openCompiled(t, ctx ? ctx.sampleRate : 48000);
+  const compiled = openCompiled(t, rateNow());
   if (compiled) { players[i] = compiled; return; }
   busy = true; $("tunes").disabled = true; releaseAll();
   $("busyWhat").textContent = t.title; el.hidden = false;
   await nextFrame(); el.classList.add("on"); await nextFrame(); // on screen before the work starts
   try {
-    const bytes = bytesOf(t), sr = ctx ? ctx.sampleRate : 48000;
+    const bytes = bytesOf(t), sr = rateNow();
     let reader = null;
     try { reader = readerFor(bytes, sr); } catch (e) { reader = null; } // a variant the reader misreads
     if (!reader) {
@@ -1296,6 +1518,7 @@ async function readTune(i) {
 }
 // a tune read before switches at once; a new one is read first
 function switchTune(i) {
+  jump.cancel(); // a jump belongs to the tune it started on
   if (i === ti || busy) return Promise.resolve();
   if (!players[i]) return readTune(i).then(() => switchTune(i));
   releaseAll(); loadTune(i); queue = []; toNext = 0; setup = null;
@@ -1350,6 +1573,9 @@ $("mJam").addEventListener("click", () => setMode("jam"));
 
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || $("intro").open) return; // the introduction has the keys while it is open
+  // While a jump works, the player is on its way to the point. The keys that seek or stop the song stop the jump
+  // (they do it in seek and toggle); the other keys wait until it is done.
+  if (jump.active && ![" ", "ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); return; }
   if (busy) { e.preventDefault(); return; }
   const typing = e.target.matches && e.target.matches("input[type=text], input:not([type]), textarea");
   if (e.key === " ") { if (typing) return; e.preventDefault(); if (!e.repeat) toggle(); return; }
@@ -1367,10 +1593,11 @@ addEventListener("keydown", e => {
   if (e.key === "1" || e.key === "2" || e.key === "3") { setSolo(+e.key - 1); return; }
   if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !playing && cur && !cur.jam) {
     // a held key repeats faster than a long part replays: add the steps up and take them at the next frame
-    e.preventDefault(); if (!pend) requestAnimationFrame(() => { const n = pend; pend = 0; if (n && !playing) stepRows(n); });
+    e.preventDefault(); if (!pend) requestAnimationFrame(() => { const n = pend; pend = 0; if (n && !playing && !jump.active) stepRows(n); });
     pend += e.key === "ArrowDown" ? 1 : -1; return;
   }
   const k = cur ? cur.part : 0;
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") jump.cancel(); // before firstNote moves the player
   if (e.key === "ArrowRight") seek(firstNote((k + 1) % parts.length));
   if (e.key === "ArrowLeft") seek(firstNote((k + parts.length - 1) % parts.length));
 });
@@ -1381,7 +1608,7 @@ addEventListener("keyup", e => {
 
 function loop() {
   const now = ctx ? ctx.currentTime - (ctx.outputLatency || 0) : 0;
-  if (ctx && queue.length) {
+  if (ctx && queue.length && playing && !jump.active) { // while the song is paused or a jump works, the screen stays where it is
     while (queue.length > 1 && queue[1].t <= now) record(queue.shift().s);
     if (queue[0].t <= now && queue[0].s !== cur) { cur = queue[0].s; record(cur); draw(cur); }
   }
